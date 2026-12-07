@@ -10,7 +10,7 @@ python3 shelter/tests/bare-metal.py --from-host --ca-file trustee-ca.pem
 
 这一步验证已转发的 HTTPS、服务健康、前端资源和管理接口鉴权。在具备受信运维通道的验收来宾内，运行 `python3 shelter/tests/bare-metal.py` 可检查 TDX 设备、systemd 服务、时钟和两个 gRPC 服务。这一步需要带 HTTP/2 的 curl。
 
-完整验收还需准备 Chromium、Playwright、NSS 和 `trustee-attester`。可以在专用验收构建上下文中执行 `touch "$ctx/guest/interop-local-admin"`，让来宾首次启动时在本地生成测试管理私钥。构建和启动该验收镜像时仍需通过本地启动证明。
+完整验收还需准备 Chromium、Playwright、NSS、Fontconfig 和可用字体，以及 `trustee-attester`。可以在专用验收构建上下文中执行 `touch "$ctx/guest/interop-local-admin"`，让来宾首次启动时在本地生成测试管理私钥。构建和启动该验收镜像时仍需通过本地启动证明。
 
 ```sh
 python3 shelter/tests/bare-metal.py \
