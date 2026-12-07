@@ -4,9 +4,16 @@ Shelter 在物理宿主上用 QEMU/KVM 启动 Trustee TDVM。TDVM 内运行 KBS�
 
 ## 准备
 
-- 安装支持 V2 本地 TDX 目标和 `artifact.image.rootfs` 的 Shelter。示例基于 Shelter `0.4.0` 源码 `dce5f6b8`。宿主需要启用 TDX Module 和 KVM TDX，提供兼容的 QEMU、TDVF/OVMF 及 QGS。在 Shelter 的 operator config 中设置 `tools.qemu.tdx`、`run.firmware`、`run.tdx.quote-generation-endpoint` 和 `tools.attestation-challenge-client`，然后运行 `shelter doctor --mode tdx`。[Intel TDX 宿主配置](https://cc-enabling.trustedservices.intel.com/intel-tdx-enabling-guide/05/host_os_setup/)
+- 安装支持 V2 本地 TDX 目标和 `artifact.image.rootfs` 的 Shelter。示例基于 Shelter `0.4.0` 源码 `dce5f6b8`。宿主需要启用 TDX Module 和 KVM TDX，提供兼容的 QEMU、TDVF/OVMF 及 QGS。在 Shelter 的 operator config 中设置 `tools.qemu.tdx`、`run.cc-mode = "tdx"`、`run.firmware`、`run.tdx.quote-generation-endpoint` 和 `tools.attestation-challenge-client`。动态链接的 verifier 还需要在 `attestation-verifier.runtime` 中固定 DCAP 库和 QCNL 配置。配置完成后运行 `shelter doctor --mode tdx`。[Intel TDX 宿主配置](https://cc-enabling.trustedservices.intel.com/intel-tdx-enabling-guide/05/host_os_setup/)
 - 按[部署指南](README.md#1-准备部署机)中的 RPM 下载命令准备锁定的 `trustee` 和 `trustee-frontend`，并准备一个 Ed25519 管理公钥。设置 `RPM_DIR`、`ADMIN_PUB`、`PCCS_URL`、`NTP_SERVER`。NTP 和 HTTPS PCCS 应从 TDVM 可达。AS 通过 PCCS 获取 TDX 验证材料，宿主 QGS 负责生成 Quote。
 - 设置 `ATTESTATION_CHALLENGE_CLIENT_WORK_DIR`，在其 `token/ear/policies/opa/default.tdx-appraisal.json` 中配置运营方审核过的完整启动度量（`launch_measurements`）和允许的 TCB 状态（`accepted_tcb_statuses`）。完整度量绑定 TDX 平台、固件和本次来宾启动。云平台参考值需按本地宿主和镜像重新审核。
+
+如果旧版 QEMU 报 `Property 'host-x86_64-cpu.shstk' not found`，在 operator config 中显式选择该版本支持的 CPU 选项。已在 Intel QEMU 8.2.2 上验证以下配置，固件使用与该 QEMU 和宿主匹配的 Shelter TDVF。
+
+```toml
+[run.cpu]
+model = "host,pmu=off,-kvm-steal-time,tsc-freq=1000000000"
+```
 
 ## 构建并启动
 
