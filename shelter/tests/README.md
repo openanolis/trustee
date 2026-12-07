@@ -1,4 +1,25 @@
-# TDX ECS 验收
+# Trustee TDX 验收
+
+## 裸金属上的 Trustee TDVM
+
+按[裸金属指南](../BARE-METAL.md)启动并完成 Shelter 启动证明。在宿主的 Trustee 仓库根目录运行：
+
+```sh
+python3 shelter/tests/bare-metal.py --from-host --ca-file trustee-ca.pem
+```
+
+这一步验证已转发的 HTTPS、服务健康、前端资源和管理接口鉴权。在具备受信运维通道的验收来宾内，运行 `python3 shelter/tests/bare-metal.py` 可检查 TDX 设备、systemd 服务、时钟和两个 gRPC 服务。这一步需要带 HTTP/2 的 curl。
+
+完整验收还需准备 Chromium、Playwright、NSS 和 `trustee-attester`。可以在专用验收构建上下文中执行 `touch "$ctx/guest/interop-local-admin"`，让来宾首次启动时在本地生成测试管理私钥。构建和启动该验收镜像时仍需通过本地启动证明。
+
+```sh
+python3 shelter/tests/bare-metal.py \
+  --admin-key /var/lib/trustee-shelter/identity/admin.key --chromium /path/to/chromium
+```
+
+完整模式会验证管理操作、实际 TDX 证明、默认拒绝与授权取密。可用 `--instance-id` 校验本地 AA 心跳，其值为实例公有 CA 的 DER 格式 SHA-256 摘要，以小写十六进制表示。若使用第二个 TDX 来宾，将负责在该来宾执行 `tdx-client.sh` 的私网执行器传给 `--client`。执行器应透传退出码和摘要。
+
+## 阿里云 TDX ECS
 
 在单独创建的验收 TDVM 内运行。本套件使用真实 nginx、Gateway、AS、RVPS、KBS、浏览器和原生 TDX 客户端。完整模式要求阿里云返回的 ECS ID 与 Trustee 管理页中的活跃 AA 心跳一致。
 

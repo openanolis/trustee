@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the public Trustee CA from the authenticated ECS boot console."""
+"""Read the public Trustee CA from ECS or a local TDVM boot console."""
 
 import argparse
 import base64
@@ -35,9 +35,9 @@ def extract(console):
         elif source in pending and re.fullmatch(r"[A-Za-z0-9+/]{1,64}={0,2}", message):
             pending[source].append(message)
     if not certs:
-        raise NoCertificate("the ECS boot console has no complete CA yet. Retry after the instance starts")
+        raise NoCertificate("the boot console has no complete CA yet. Retry after the instance starts")
     if len(certs) > 1:
-        raise ValueError("the ECS console contains multiple distinct certificates")
+        raise ValueError("the boot console contains multiple distinct certificates")
     pem = certs.pop()
     result = subprocess.run(
         ["openssl", "x509", "-noout", "-subject", "-nameopt", "RFC2253"],
@@ -53,7 +53,7 @@ def extract(console):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
     if verification.returncode:
-        raise ValueError("instance CA failed signature or validity checks. Verify the ECS and local clocks")
+        raise ValueError("instance CA failed signature or validity checks. Verify the guest and local clocks")
     return pem
 
 
@@ -75,10 +75,17 @@ def fetch(region, instance):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("region")
-    parser.add_argument("instance_id")
+    parser.add_argument("region", nargs="?", help="ECS region")
+    parser.add_argument("instance_id", nargs="?", help="ECS instance ID")
+    parser.add_argument("--serial-log", action="store_true", help="read local Shelter boot logs from stdin")
     args = parser.parse_args()
+    if args.serial_log:
+        if args.region is not None or args.instance_id is not None:
+            parser.error("--serial-log cannot be combined with an ECS region or instance ID")
+    elif not (args.region and args.instance_id):
+        parser.error("provide the ECS region and instance ID, or use --serial-log")
     try:
-        sys.stdout.buffer.write(fetch(args.region, args.instance_id))
+        pem = extract(sys.stdin.read()) if args.serial_log else fetch(args.region, args.instance_id)
+        sys.stdout.buffer.write(pem)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        sys.exit("Could not read the Trustee CA from the ECS boot console: " + str(error))
+        sys.exit("Could not read the Trustee CA: " + str(error))
