@@ -24,9 +24,10 @@ bash shelter/prepare.sh "$ctx" "$ADMIN_PUB" --target bare-metal \
 shelter config validate -c "$ctx/shelter.yml"
 shelter build -t trustee-tdx-local "$ctx"
 shelter run --plan --target bare-metal trustee-tdx-local
-shelter run -d --target bare-metal --name trustee-local trustee-tdx-local
+shelter run -d --target bare-metal --name trustee-local \
+  --report trustee-launch-report.json trustee-tdx-local
 shelter inspect trustee-local
-shelter attestation status trustee-local
+jq -e '.attestation.status == "passed"' trustee-launch-report.json
 ```
 
 该目标显式选择 `mode: tdx`、`trust: confidential` 并要求启动证明。缺少批准的 appraisal 或证明失败时，Shelter 拒绝完成启动。
