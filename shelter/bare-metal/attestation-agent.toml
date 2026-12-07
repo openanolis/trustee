@@ -1,0 +1,16 @@
+[token_configs.coco_as]
+url = "http://127.0.0.1:8081/api/attestation-service"
+
+[token_configs.kbs]
+url = "http://127.0.0.1:8081/api"
+
+[eventlog_config]
+enable_eventlog = true
+eventlog_algorithm = "sha256"
+init_pcr = 16
+
+# The inventory file comes from this guest. No cloud metadata provider is involved.
+[aa_instance.heartbeat]
+enabled = true
+trustee_url = "http://127.0.0.1:8081/api"
+interval_minutes = 1

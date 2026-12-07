@@ -2,6 +2,8 @@
 
 在一台 ALinux 3/4 部署机上构建镜像并调用阿里云 API。阿里云创建的 **TDX ECS 就是运行 Trustee 的 TDVM**。使用此路径，部署机可以是普通 ECS。镜像包含 KBS、AS、RVPS、Gateway 和 Web 管理前端。[架构与信任边界](ARCHITECTURE.md)
 
+已有可控的 TDX 物理宿主时，可用 [Shelter 本地启动 Trustee TDVM](BARE-METAL.md)。
+
 **首次试用且暂无平台批准度量**，可直接按[互操作验收指南](tests/README.md)启动 `tdx-interop`，使用真实 TDX 客户端取密并检查管理页面。下面的 `production` 路径还会验证 Trustee 服务端的启动环境。
 
 ### 1. 准备部署机

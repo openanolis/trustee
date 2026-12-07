@@ -1,4 +1,4 @@
-# Trustee on TDX ECS
+# Trustee on TDX
 
 ![Trustee on a private TDX ECS with browser and client access through Nginx and a separate evidence endpoint for Shelter](docs/architecture.png)
 
@@ -16,6 +16,10 @@ Trustee ECS 只分配 VPC 私网 IP。浏览器和 TDX 客户端都通过 HTTPS 
 部署方验证的是 **Trustee 所在的 TDVM**。默认 confidential target 要求部署方使用 guest 证据接口和独立批准的启动度量、TCB 策略验证实例。普通运行状态、HTTPS 能连通和 Gateway 健康响应均不提供这项证明。
 
 取密时被验证的是 **发起请求的 TDX 客户端**。管理员先通过 Gateway 配置 RVPS 参考值、AS 证明策略和 KBS 资源策略，再登记资源。客户端通过 HTTPS 访问 KBS 协议，成功验收需要客户端解密本轮测试资源、比对摘要，并与服务端的证明记录对应。仅用于互操作测试的显式 external-authority 配置，其 Shelter 部署结果不含对服务端的独立 appraisal。
+
+## 裸金属宿主
+
+裸金属目标由宿主上的 Shelter 启动本地 QEMU/KVM TDVM。宿主的 `127.0.0.1:8082` 经 QEMU 转发到来宾 Nginx。Shelter 为启动证明单独在宿主回环地址分配端口，转发到来宾 `8006`。来宾从部署环境配置的 NTP 和 PCCS 获取时间与验证材料。启动证明由宿主的 QGS 和运营方审核的本地启动度量支持。[裸金属部署指南](BARE-METAL.md)
 
 ## 身份、数据和生命周期
 

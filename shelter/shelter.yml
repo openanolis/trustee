@@ -1,3 +1,4 @@
+# ECS uses the schema of the pinned cloud runtime. prepare.sh --target bare-metal renders the current QEMU schema.
 version: 2
 name: trustee-tdx
 default_target: production

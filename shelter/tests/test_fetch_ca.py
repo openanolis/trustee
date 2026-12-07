@@ -2,12 +2,14 @@ import base64
 import json
 import runpy
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 
-module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "fetch-ca.py"))
+SCRIPT = Path(__file__).resolve().parents[1] / "fetch-ca.py"
+module = runpy.run_path(str(SCRIPT))
 extract = module["extract"]
 
 
@@ -52,6 +54,13 @@ class ConsoleCertificateTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "multiple distinct"):
                 module["fetch"]("region", "instance")
             self.assertEqual(cli.call_count, 1)
+
+    def test_local_serial_cli(self):
+        pem = new_certificate()
+        command = [sys.executable, str(SCRIPT), "--serial-log"]
+        self.assertEqual(subprocess.check_output(command, input=pem), pem)
+        clash = subprocess.run(command + ["cn-beijing", "i-test"], input=pem, stderr=subprocess.PIPE)
+        self.assertEqual(clash.returncode, 2)
 
 
 if __name__ == "__main__":
