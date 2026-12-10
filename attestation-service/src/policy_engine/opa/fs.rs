@@ -263,6 +263,130 @@ mod tests {
         .to_string()
     }
 
+    #[cfg(feature = "policy-rvps")]
+    #[tokio::test]
+    async fn default_ear_requires_verified_aael_and_all_required_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let opa = OPA::new(
+            dir.path().to_path_buf(),
+            crate::token::ear_broker::DEFAULT_POLICY,
+            "default.rego",
+            DEFAULT_ARTIFACT_SERVER_ADDRESS,
+        )
+        .unwrap();
+        let boot_file = json!({
+            "details": {"data": {"domain": "file", "operation": "/etc/boot.conf", "content": "boot-digest"}}
+        });
+        let security_file = json!({
+            "details": {"data": {"domain": "file", "operation": "/etc/security.conf", "content": "security-digest"}}
+        });
+        let verified_events = json!([boot_file, security_file]);
+        let required = json!(["/etc/boot.conf", "/etc/security.conf"]);
+        let cases = [
+            (
+                "no evidence",
+                json!({"tdx": {}}),
+                required.clone(),
+                true,
+                35,
+            ),
+            (
+                "raw log",
+                json!({"tdx": {"uefi_event_logs": verified_events}}),
+                required.clone(),
+                true,
+                35,
+            ),
+            (
+                "empty log",
+                json!({"tdx": {"verified_aael": []}}),
+                required.clone(),
+                true,
+                35,
+            ),
+            (
+                "missing file",
+                json!({"tdx": {"verified_aael": [boot_file]}}),
+                required.clone(),
+                true,
+                35,
+            ),
+            (
+                "empty manifest",
+                json!({"tdx": {"verified_aael": verified_events}}),
+                json!([]),
+                true,
+                35,
+            ),
+            (
+                "missing reference",
+                json!({"tdx": {"verified_aael": verified_events}}),
+                required.clone(),
+                false,
+                35,
+            ),
+            (
+                "complete manifest",
+                json!({"tdx": {"verified_aael": verified_events}}),
+                required,
+                true,
+                2,
+            ),
+        ];
+        for (label, claims, required, with_security_reference, expected) in cases {
+            let mut references = HashMap::from([
+                ("aael.tdx.required_files".to_string(), required),
+                (
+                    "measurement.file./etc/boot.conf".to_string(),
+                    json!(["boot-digest"]),
+                ),
+            ]);
+            if with_security_reference {
+                references.insert(
+                    "measurement.file./etc/security.conf".to_string(),
+                    json!(["security-digest"]),
+                );
+            }
+            let result = opa
+                .evaluate(
+                    &claims.to_string(),
+                    "default",
+                    vec!["file_system".into()],
+                    crate::rvps::test_resolver(references),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                result.rules_result.get("file_system"),
+                Some(&json!(expected)),
+                "{label}"
+            );
+        }
+
+        let result = opa
+            .evaluate(
+                r#"{"system":{}}"#,
+                "default",
+                vec![
+                    "hardware".into(),
+                    "configuration".into(),
+                    "executables".into(),
+                    "file_system".into(),
+                ],
+                crate::rvps::empty_test_resolver(),
+            )
+            .await
+            .unwrap();
+        for (dimension, expected) in [
+            ("hardware", 97),
+            ("configuration", 36),
+            ("executables", 33),
+            ("file_system", 35),
+        ] {
+            assert_eq!(result.rules_result.get(dimension), Some(&json!(expected)));
+        }
+    }
+
     #[rstest]
     // #[case(1,1,"aac43bb3".to_string(),"aac43bb3".to_string(),3,2)]
     //#[case(2,1,"aac43bb3".to_string(),"aac43bb3".to_string(),3,97)]

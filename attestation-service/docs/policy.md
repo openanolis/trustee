@@ -106,11 +106,28 @@ can be found [here](https://datatracker.ietf.org/doc/draft-ietf-rats-ar4si/).
 
 See the [default policy](../src/token/ear_default_policy_cpu.rego) for an example.
 
-When using EAR tokens, the policy used to evaluate CPU evidence should end in `_cpu`.
+The built-in KBS attestation flow selects the policy ID `default`.
 
-If you upload your own policy, be sure to use this suffix.
-When attesting multiple devices, a policy is required for each device class.
-If you have devices of class `gpu` upload a policy with an id ending in `_gpu` i.e. `default_gpu`.
+### Reference values for file and model measurements
+
+The default EAR policy uses verifier-authenticated AAEL events for file integrity.
+Register a non-empty array of required paths under `aael.<platform>.required_files`
+for `tdx`, `tpm`, `hygontpm`, or `csv`.
+Register the approved digests for each path under `measurement.file.<path>`.
+Required paths and reference digests should come from the approved image or deployment baseline.
+
+The separate challenge client RPM policy also requires
+`aael.<platform>.required_bin_files` and `aael.<platform>.required_etc_files`.
+The PAI example uses `aael.tdx.required_models` and `measurement.model.<model-id>`
+for model appraisal.
+
+For TPM, the default hardware claim requires an authenticated Keylime Registrar
+binding. Set `KEYLIME_REGISTRAR_URL` to an HTTPS URL matching the Registrar
+certificate and `KEYLIME_REGISTRAR_CA_CERT` to a trusted PEM CA bundle.
+Restart the verifier after changing either setting. Hygon TPM boot and
+configuration claims remain non-affirmative because its boot log lacks replay
+against signed PCRs. A software `SYSTEM` appraisal also keeps the default
+non-affirmative trust values.
 
 ## How to Use Policy
 

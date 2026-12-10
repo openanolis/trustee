@@ -1,5 +1,7 @@
 use crate::config::{build_default_config, resolve_work_dir};
-use crate::data::{load_init_data, parse_runtime_hash_alg, parse_tee, read_evidence};
+use crate::data::{
+    decode_jwt_payload, load_init_data, parse_runtime_hash_alg, parse_tee, read_evidence,
+};
 use aes_gcm::{
     aead::{generic_array::GenericArray, AeadMutInPlace},
     Aes256Gcm, KeyInit, Nonce,
@@ -179,10 +181,26 @@ async fn verify_evidence(
         additional_data: None,
     };
 
-    attestation_service
+    let token = attestation_service
         .evaluate(vec![request], policy_ids)
         .await
         .context("verify challenge evidence before injection")?;
+    let payload = decode_jwt_payload(&token).context("read locally issued EAR")?;
+    let appraisal = &payload["submods"]["cpu0"];
+    let trust = &appraisal["ear.trustworthiness-vector"];
+    if appraisal["ear.veraison.annotated-evidence"]
+        .get("system")
+        .is_some()
+        || ["configuration", "executables", "file-system", "hardware"]
+            .iter()
+            .any(|dimension| {
+                !trust[*dimension]
+                    .as_i64()
+                    .is_some_and(|value| (2..=31).contains(&value))
+            })
+    {
+        bail!("resource injection requires affirmative CPU trust claims for all four dimensions");
+    }
 
     Ok(())
 }
