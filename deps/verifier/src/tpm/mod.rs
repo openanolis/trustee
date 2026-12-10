@@ -5,11 +5,11 @@
 
 use super::*;
 use ::eventlog::ccel::tcg_enum::{TcgAlgorithm, TcgEventType};
-use ::eventlog::CcEventLog;
+use ::eventlog::{CcEventLog, ReferenceMeasurement};
 use async_trait::async_trait;
 use base64::Engine;
 use eventlog_rs::{BiosEventlog, Eventlog};
-use log::info;
+use log::{info, warn};
 use openssl::hash::MessageDigest;
 use openssl::pkey::PKey;
 use openssl::x509::X509;
@@ -18,12 +18,14 @@ use serde_json::{Map, Value};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use tss_esapi::interface_types::algorithm::HashingAlgorithm;
 use tss_esapi::structures::{Attest, AttestInfo};
 use tss_esapi::traits::UnMarshall;
 
 use crate::tpm_registrar;
 
 const TPM_REPORT_DATA_SIZE: usize = 32;
+const DEFAULT_AAEL_PCR: u32 = 17;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TpmEvidence {
@@ -71,10 +73,11 @@ impl Verifier for TpmVerifier {
         // If keylime uuid provided, fetch registrar AK/EK info and compare.
         // The registrar data is fetched over a shared, pooled HTTP client and
         // cached per-UUID so repeated attestations do not hit the registrar.
-        if let Some(uuid) = &tpm_evidence.keylime_agent_uuid {
+        let registrar_verified = if let Some(uuid) = &tpm_evidence.keylime_agent_uuid {
             let registrar = tpm_registrar::registrar_url();
 
-            let results = tpm_registrar::get_agent_results(&registrar, uuid).await?;
+            let (results, authenticated) =
+                tpm_registrar::get_agent_results_with_trust(&registrar, uuid).await?;
             let get_str = |k: &str| -> Result<String> {
                 results
                     .get(k)
@@ -146,7 +149,10 @@ impl Verifier for TpmVerifier {
             if registrar_ak.public_key_to_der()? != evidence_ak.public_key_to_der()? {
                 bail!("AK public key mismatch with keylime registrar");
             }
-        }
+            authenticated
+        } else {
+            false
+        };
 
         // Verify Quote and PCRs
         for (algorithm, quote) in &tpm_evidence.quote {
@@ -159,10 +165,86 @@ impl Verifier for TpmVerifier {
 
         verify_eventlog_integrity(&tpm_evidence)?;
 
-        // Parse Evidence
-        let claims = parse_tpm_evidence(tpm_evidence)?;
+        let registrar_verified = registrar_verified && !tpm_evidence.quote.is_empty();
+        let verified_aael = match registrar_verified
+            .then(|| {
+                let log = tpm_evidence.aa_eventlog.as_deref()?;
+                let quote = tpm_evidence.quote.get(PcrBank::Sha256.quote_key())?;
+                Some(verified_tpm_aael(
+                    log,
+                    &quote.attest_body,
+                    &quote.pcrs,
+                    HashingAlgorithm::Sha256,
+                ))
+            })
+            .flatten()
+        {
+            Some(std::result::Result::Ok(entries)) => entries,
+            Some(Err(error)) => {
+                warn!("TPM AAEL cannot be appraised: {error}");
+                None
+            }
+            None => None,
+        };
+        let mut claims = parse_tpm_evidence(tpm_evidence)?;
+        if registrar_verified {
+            claims["registrar_verified"] = Value::Bool(true);
+        }
+        if let Some(entries) = verified_aael {
+            claims["verified_aael"] = entries;
+        }
         Ok((claims, "cpu".to_string()))
     }
+}
+
+/// Replay the default AAEL PCR against a value from a quote whose signature
+/// and aggregate PCR digest have already been verified. The signed PCR
+/// selection must confirm that the evidence array is indexed by PCR number.
+pub(crate) fn verified_tpm_aael(
+    log: &str,
+    attest_body: &str,
+    pcrs: &[String],
+    bank: HashingAlgorithm,
+) -> Result<Option<Value>> {
+    let algorithm = match bank {
+        HashingAlgorithm::Sha256 => TcgAlgorithm::Sha256,
+        HashingAlgorithm::Sm3_256 => TcgAlgorithm::Sm3,
+        _ => bail!("Unsupported TPM AAEL PCR bank"),
+    };
+    let engine = base64::engine::general_purpose::STANDARD;
+    let attest = Attest::unmarshall(&engine.decode(attest_body)?)?;
+    let AttestInfo::Quote { info } = attest.attested() else {
+        bail!("AAEL appraisal requires a TPM quote");
+    };
+    let [selection] = info.pcr_selection().get_selections() else {
+        bail!("AAEL appraisal requires one signed PCR bank");
+    };
+    let selected = selection.selected();
+    ensure!(
+        selection.hashing_algorithm() == bank
+            && selected.len() == pcrs.len()
+            && selected
+                .iter()
+                .enumerate()
+                .all(|(index, slot)| u32::from(*slot).trailing_zeros() as usize == index)
+            && pcrs.iter().all(|pcr| pcr.len() == 64),
+        "AAEL appraisal requires indexed 256-bit PCR values in the expected signed bank"
+    );
+    let reference = pcrs
+        .get(DEFAULT_AAEL_PCR as usize)
+        .context("Signed TPM bank is missing the default AAEL PCR")?;
+    let reference = hex::decode(reference)?;
+    let ccel = CcEventLog::try_from(engine.decode(log)?)?;
+    ccel.replay_and_match(vec![ReferenceMeasurement {
+        index: DEFAULT_AAEL_PCR,
+        algorithm,
+        reference,
+    }])?;
+    let entries = ccel.aael_from_replayed_registers(algorithm, &[DEFAULT_AAEL_PCR])?;
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_value(entries)?))
 }
 
 #[derive(Clone, Copy)]

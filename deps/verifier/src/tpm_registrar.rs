@@ -26,8 +26,8 @@
 //! default 120s) bounds how long a stale registration can be trusted after an
 //! agent re-registers.
 
-use anyhow::{anyhow, Result};
-use reqwest::Client;
+use anyhow::{anyhow, Context, Result};
+use reqwest::{redirect::Policy, Certificate, Client, Url};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -50,6 +50,7 @@ use web_time::Instant;
 pub const DEFAULT_KEYLIME_REGISTRAR_URL: &str = "https://127.0.0.1:8991";
 const DEFAULT_CACHE_TTL_SECS: u64 = 120;
 const CACHE_TTL_ENV: &str = "KEYLIME_REGISTRAR_CACHE_TTL_SECS";
+const REGISTRAR_CA_CERT_ENV: &str = "KEYLIME_REGISTRAR_CA_CERT";
 
 /// Resolve the registrar base URL from `KEYLIME_REGISTRAR_URL`, falling back to
 /// the default local address.
@@ -72,16 +73,53 @@ fn cache_ttl() -> Duration {
     Duration::from_secs(secs)
 }
 
-/// Process-wide HTTP client with connection pooling / TLS reuse.
-fn http_client() -> &'static Client {
-    static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        Client::builder()
-            .danger_accept_invalid_certs(true)
-            .pool_idle_timeout(Duration::from_secs(90))
-            .build()
-            .expect("build keylime registrar HTTP client")
+struct RegistrarClient {
+    http: Client,
+    authenticated: bool,
+}
+
+/// Set KEYLIME_REGISTRAR_CA_CERT to an operator-trusted PEM CA file to
+/// authenticate the registrar. Existing configurations can still retrieve
+/// legacy claims, but only a certificate-verified client can vouch for identity.
+fn http_client() -> Result<&'static RegistrarClient> {
+    static CLIENT: OnceLock<Result<RegistrarClient, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            make_client(std::env::var_os(REGISTRAR_CA_CERT_ENV).as_deref())
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(|error| anyhow!("{error}"))
+}
+
+fn make_client(ca_path: Option<&std::ffi::OsStr>) -> Result<RegistrarClient> {
+    let mut builder = Client::builder().pool_idle_timeout(Duration::from_secs(90));
+    let authenticated = ca_path.is_some();
+    if let Some(path) = ca_path {
+        let pem = std::fs::read(path).context("Read Keylime registrar CA certificate")?;
+        let certs = Certificate::from_pem_bundle(&pem).context("Parse Keylime registrar CA")?;
+        anyhow::ensure!(!certs.is_empty(), "Keylime registrar CA bundle is empty");
+        builder = builder
+            .tls_certs_only(certs)
+            .https_only(true)
+            .redirect(Policy::none());
+    } else {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    let http = builder.build().context("Build Keylime registrar client")?;
+    Ok(RegistrarClient {
+        http,
+        authenticated,
     })
+}
+
+fn registrar_endpoint(registrar: &str, segments: &[&str]) -> Result<Url> {
+    let mut url = Url::parse(registrar).context("Invalid Keylime registrar URL")?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow!("Invalid Keylime registrar base URL"))?
+        .pop_if_empty()
+        .extend(segments.iter().copied());
+    Ok(url)
 }
 
 struct Timed<T> {
@@ -127,6 +165,15 @@ fn store<T>(cache: &Mutex<HashMap<String, Timed<T>>>, key: String, value: T) {
 /// The caller must still compare the EK/AK material in the returned object
 /// against the evidence being verified.
 pub async fn get_agent_results(registrar: &str, uuid: &str) -> Result<Value> {
+    let (results, _) = get_agent_results_with_trust(registrar, uuid).await?;
+    Ok(results)
+}
+
+pub(crate) async fn get_agent_results_with_trust(
+    registrar: &str,
+    uuid: &str,
+) -> Result<(Value, bool)> {
+    let client = http_client()?;
     let ttl = cache_ttl();
     // Keylime canonicalizes configured UUIDs with `Uuid::to_string()` before
     // registration. Match that behavior so uppercase UUIDs from older evidence
@@ -135,12 +182,14 @@ pub async fn get_agent_results(registrar: &str, uuid: &str) -> Result<Value> {
     let key = format!("{registrar}|{uuid}");
 
     if let Some(results) = cached(results_cache(), &key, ttl) {
-        return Ok(results);
+        return Ok((results, client.authenticated));
     }
 
-    let version = get_version(registrar, ttl).await?;
-    let agent = http_client()
-        .get(format!("{registrar}/v{version}/agents/{uuid}"))
+    let version = get_version(&client.http, registrar, ttl).await?;
+    let endpoint = registrar_endpoint(registrar, &[&format!("v{version}"), "agents", &uuid])?;
+    let agent = client
+        .http
+        .get(endpoint)
         .send()
         .await
         .map_err(|e| anyhow!("fetch agent info: {e}"))?
@@ -156,16 +205,16 @@ pub async fn get_agent_results(registrar: &str, uuid: &str) -> Result<Value> {
         .clone();
 
     store(results_cache(), key, results.clone());
-    Ok(results)
+    Ok((results, client.authenticated))
 }
 
-async fn get_version(registrar: &str, ttl: Duration) -> Result<String> {
+async fn get_version(client: &Client, registrar: &str, ttl: Duration) -> Result<String> {
     if let Some(version) = cached(version_cache(), registrar, ttl) {
         return Ok(version);
     }
 
-    let ver_resp = http_client()
-        .get(format!("{registrar}/version"))
+    let ver_resp = client
+        .get(registrar_endpoint(registrar, &["version"])?)
         .send()
         .await
         .map_err(|e| anyhow!("fetch registrar version: {e}"))?
@@ -191,7 +240,7 @@ async fn get_version(registrar: &str, ttl: Duration) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_agent_id;
+    use super::{canonical_agent_id, make_client};
 
     #[test]
     fn canonical_agent_id_normalizes_uuid_case() {
@@ -204,5 +253,17 @@ mod tests {
     #[test]
     fn canonical_agent_id_preserves_non_uuid_ids() {
         assert_eq!(canonical_agent_id("custom-agent"), "custom-agent");
+    }
+
+    #[test]
+    fn legacy_registrar_client_does_not_authenticate_identity() {
+        assert!(!make_client(None).unwrap().authenticated);
+    }
+
+    #[test]
+    fn unreadable_registrar_ca_does_not_fall_back_to_legacy_client() {
+        let invalid_path = std::ffi::OsStr::new("");
+        let result = make_client(Some(invalid_path));
+        assert!(result.is_err());
     }
 }
