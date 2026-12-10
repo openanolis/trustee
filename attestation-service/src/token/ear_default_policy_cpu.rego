@@ -126,101 +126,25 @@ validate_kernel_cmdline_uefi(uefi_event_logs) if {
 	uefi_event_logs[i].digests[0].digest in query_reference_value(measurement_key)
 }
 
-# Function to check the cryptpilot load config
-validate_cryptpilot_config(uefi_event_logs) if {
-	some i
-	uefi_event_logs[i].type_name == "EV_EVENT_TAG"
-	uefi_event_logs[i].details.unicode_name == "AAEL"
-	uefi_event_logs[i].details.data.domain == "cryptpilot.alibabacloud.com"
-	uefi_event_logs[i].details.data.operation == "load_config"
-	uefi_event_logs[i].details.data.content in query_reference_value("AA.eventlog.cryptpilot.alibabacloud.com.load_config")
-}
-
-# Function to check the cryptpilot fde rootfs integrity
-validate_cryptpilot_fde(uefi_event_logs) if {
-	some i
-	uefi_event_logs[i].type_name == "EV_EVENT_TAG"
-	uefi_event_logs[i].details.unicode_name == "AAEL"
-	uefi_event_logs[i].details.data.domain == "cryptpilot.alibabacloud.com"
-	uefi_event_logs[i].details.data.operation == "fde_rootfs_hash"
-	uefi_event_logs[i].details.data.content in query_reference_value("AA.eventlog.cryptpilot.alibabacloud.com.fde_rootfs_hash")
-}
-
-# Function to check the file measurements from Measurement_tool integrity
-validate_aael_file_measurements(uefi_event_logs) if {
-	aael := [e |
-		e := uefi_event_logs[_]
-		e.type_name == "EV_EVENT_TAG"
-		e.details.unicode_name == "AAEL"
-		e.details.data.domain == "file"
-	]
-	every e in aael {
-		key := sprintf("measurement.%s.%s", [e.details.data.domain, e.details.data.operation])
-		e.details.data.content in query_reference_value(key)
+# Only consume AAEL events whose payload and register were verified by the verifier.
+validate_aael_file_measurements(events, required_paths) if {
+	is_array(events)
+	is_array(required_paths)
+	count(required_paths) > 0
+	files := [event.details.data | some event in events; event.details.data.domain == "file"]
+	count(files) > 0
+	every path in required_paths {
+		is_string(path)
+		some file in files
+		file.operation == path
 	}
-}
-
-# Function to check the /bin file measurements from Measurement_tool integrity
-validate_aael_bin_measurements(uefi_event_logs) if {
-	aael := [e |
-		e := uefi_event_logs[_]
-		e.type_name == "EV_EVENT_TAG"
-		e.details.unicode_name == "AAEL"
-		e.details.data.domain == "file"
-		contains(e.details.data.operation, "/bin")
-	]
-	every e in aael {
-		key := sprintf("measurement.%s.%s", [e.details.data.domain, e.details.data.operation])
-		e.details.data.content in query_reference_value(key)
-	}
-}
-
-# Function to check the /etc file measurements from Measurement_tool integrity
-validate_aael_etc_measurements(uefi_event_logs) if {
-	aael := [e |
-		e := uefi_event_logs[_]
-		e.type_name == "EV_EVENT_TAG"
-		e.details.unicode_name == "AAEL"
-		e.details.data.domain == "file"
-		contains(e.details.data.operation, "/etc")
-	]
-	every e in aael {
-		key := sprintf("measurement.%s.%s", [e.details.data.domain, e.details.data.operation])
-		e.details.data.content in query_reference_value(key)
-	}
-}
-
-# Function to check the system/lib/include file measurements from Measurement_tool integrity
-validate_aael_system_measurements(uefi_event_logs) if {
-	aael := [e |
-		e := uefi_event_logs[_]
-		e.type_name == "EV_EVENT_TAG"
-		e.details.unicode_name == "AAEL"
-		e.details.data.domain == "file"
-		some fragment in {"/system", "/lib", "/include"}
-		contains(e.details.data.operation, fragment)
-	]
-	every e in aael {
-		key := sprintf("measurement.%s.%s", [e.details.data.domain, e.details.data.operation])
-		e.details.data.content in query_reference_value(key)
-	}
-}
-
-# Function to check the AI model measurements in UEFI eventlog
-validate_aael_model_measurements(uefi_event_logs) if {
-	aael := [e |
-		e := uefi_event_logs[_]
-		e.type_name == "EV_EVENT_TAG"
-		e.details.unicode_name == "AAEL"
-		e.details.data.domain == "trustiflux.alibaba.com"
-		contains(e.details.data.operation, "load-model")
-	]
-	every e in aael {
-		model_measurement := json.unmarshal(e.details.data.content)
-		model_id := model_measurement["model-id"]
-		hash := model_measurement["hash"]
-		key := sprintf("measurement.model.%s", [model_id])
-		hash in query_reference_value(key)
+	every file in files {
+		is_string(file.operation)
+		is_string(file.content)
+		key := sprintf("measurement.file.%s", [file.operation])
+		approved_digests := query_reference_value(key)
+		is_array(approved_digests)
+		file.content in approved_digests
 	}
 }
 
@@ -262,215 +186,78 @@ file_system := 0 if {
 ##### TDX
 
 executables := 3 if {
-	# Check the kernel, initrd, shim and grub measurements for any supported algorithm
 	validate_boot_measurements_uefi_event_log(input.tdx.uefi_event_logs)
-
-	# Check AI model measurement
-	# validate_aael_model_measurements(input.tdx.uefi_event_logs)
-
-	# Check /bin measurements
-	# validate_aael_bin_measurements(input.tdx.uefi_event_logs)
 }
 
 hardware := 2 if {
-	# Check the quote is a TDX quote signed by Intel SGX Quoting Enclave
 	input.tdx.quote.header.tee_type == "81000000"
 	input.tdx.quote.header.vendor_id == "939a7233f79c4ca9940a0db3957f0607"
-	# Check TDX Module version and its hash. Also check OVMF code hash.
-	# input.tdx.quote.body.mr_seam in query_reference_value("tdx.mr_seam")
-	# input.tdx.quote.body.tcb_svn in query_reference_value("tdx.tcb_svn")
-	# input.tdx.quote.body.mr_td in query_reference_value("tdx.mr_td")
 }
 
 configuration := 2 if {
-	# Check the TD has the expected attributes (e.g., debug not enabled) and features.
-	# input.tdx.td_attributes.debug == false
+	# TDATTRIBUTES is little-endian and DEBUG is bit 0.
+	regex.match("^[0-9a-f][02468ace][0-9a-f]{14}$", input.tdx.quote.body.td_attributes)
 	input.tdx.quote.body.xfam in query_reference_value("tdx.xfam")
-
-	# Check kernel command line parameters have the expected value for any supported algorithm
 	validate_kernel_cmdline_uefi(input.tdx.uefi_event_logs)
-
-	# Check /etc measurements
-	# validate_aael_etc_measurements(input.tdx.uefi_event_logs)
-	# Check cryptpilot config
-	# validate_cryptpilot_config(input.tdx.uefi_event_logs)
 }
 
 file_system := 2 if {
-	input.tdx
-
-	# Check /system, /lib, /include measurements
-	# validate_aael_system_measurements(input.tdx.uefi_event_logs)
-
-	# Check rootfs integrity
-	# validate_cryptpilot_fde(input.tdx.uefi_event_logs)
-
-	# Check measured files - iterate through all file measurements
-	# validate_aael_file_measurements(input.tdx.uefi_event_logs)
+	validate_aael_file_measurements(input.tdx.verified_aael, query_reference_value("aael.tdx.required_files"))
 }
 
 ##### TPM
 
 executables := 3 if {
-	# Check the kernel, initrd, shim and grub measurements for any supported algorithm
 	validate_boot_measurements(input.tpm)
-
-	# Check AI model measurement
-	# validate_aael_model_measurements(input.tdx.uefi_event_logs)
-
-	# Check /bin measurements
-	# validate_aael_bin_measurements(input.tpm.uefi_event_logs)
 }
 
 hardware := 2 if {
-	# Placeholder to avoid empty body. Remove when enabling checks below.
-	input.tpm
-	# Check TPM EK cert issuer
-	# input.tpm.EK_cert_issuer.OU in query_reference_value("tpm_ek_issuer_ou")
-
-	# Check TPM firmware version
-	# input.tpm["quote.firmware_version"] in query_reference_value("tpm.firmware_version")
+	input.tpm.registrar_verified == true
 }
 
 configuration := 2 if {
-	# Check kernel command line parameters have the expected value for any supported algorithm
 	validate_kernel_cmdline(input.tpm, input.tpm.kernel_cmdline)
-
-	# Check /etc measurements
-	# validate_aael_etc_measurements(input.tpm.uefi_event_logs)
-	# Check cryptpilot config
-	# validate_cryptpilot_config(input.tpm.uefi_event_logs)
 }
 
 file_system := 2 if {
-	input.tpm
-
-	# Check /system, /lib, /include measurements
-	# validate_aael_system_measurements(input.tpm.uefi_event_logs)
-
-	# Check rootfs integrity
-	# validate_cryptpilot_fde(input.tpm.uefi_event_logs)
-
-	# Check measured files - iterate through all file measurements
-	# validate_aael_file_measurements(input.tpm.uefi_event_logs)
+	validate_aael_file_measurements(input.tpm.verified_aael, query_reference_value("aael.tpm.required_files"))
 }
 
 ##### Hygon TPM
 
-executables := 3 if {
-	# Check the kernel, initrd, shim and grub measurements for any supported algorithm.
-	# Hygon TPM currently uses the same generic measurement key space as TPM, but
-	# typically records SM-3 digests.
-	validate_boot_measurements(input.hygontpm)
-}
-
+# The verifier confirms registration and the AAEL runtime PCR. Boot logs
+# remain informational until their measurements can be replayed.
 hardware := 2 if {
-	# Placeholder to avoid empty body. Remove when enabling checks below.
-	input.hygontpm
-	# Check Hygon TPM EK cert issuer
-	# input.hygontpm.EK_cert_issuer.OU in query_reference_value("hygontpm.ek_cert_issuer_ou")
-
-	# Check Hygon TPM firmware version
-	# input.hygontpm["quote.firmware_version"] in query_reference_value("hygontpm.firmware_version")
-}
-
-configuration := 2 if {
-	# Check kernel command line parameters have the expected value for any supported algorithm
-	validate_kernel_cmdline(input.hygontpm, input.hygontpm.kernel_cmdline)
-
-	# Check /etc measurements
-	# validate_aael_etc_measurements(input.hygontpm.uefi_event_logs)
-	# Check cryptpilot config
-	# validate_cryptpilot_config(input.hygontpm.uefi_event_logs)
+	input.hygontpm.registrar_verified == true
 }
 
 file_system := 2 if {
-	input.hygontpm
-
-	# Check /system, /lib, /include measurements
-	# validate_aael_system_measurements(input.hygontpm.uefi_event_logs)
-
-	# Check rootfs integrity
-	# validate_cryptpilot_fde(input.hygontpm.uefi_event_logs)
-
-	# Check measured files - iterate through all file measurements
-	# validate_aael_file_measurements(input.hygontpm.uefi_event_logs)
+	validate_aael_file_measurements(input.hygontpm.verified_aael, query_reference_value("aael.hygontpm.required_files"))
 }
 
 ##### Hygon CSV
 
 executables := 3 if {
-	# Check the kernel, initrd, shim and grub measurements
+	input.csv.measure in query_reference_value("csv.measurement")
 	validate_boot_measurements_uefi_event_log(input.csv.uefi_event_logs)
-
-	# Check AI model measurement
-	# validate_aael_model_measurements(input.tdx.uefi_event_logs)
-
-	# Check /bin measurements
-	# validate_aael_bin_measurements(input.csv.uefi_event_logs)
 }
 
-# Check cryptpilot config. Uncomment this due to your need
+# The verifier authenticates the platform's certificate chain and report.
 hardware := 2 if {
-	input.csv.version in ["2", "1"]
-	# input.csv.vm_id in query_reference_value("csv.vm_id")
-	# input.csv.vm_version in query_reference_value("csv.vm_version")
-	# input.csv.serial_number in query_reference_value("csv.serial_number")
-	# input.csv.measurement in query_reference_value("csv.measurement")
+	input.csv.version in ["1", "2"]
 }
 
-# Check cryptpilot config. Uncomment this due to your need
 configuration := 2 if {
-	# input.csv.policy.nodbg in query_reference_value("csv.policy.nodbg")
-	# input.csv.policy.noks in query_reference_value("csv.policy.noks")
-	# input.csv.policy.es in query_reference_value("csv.policy.es")
-	# input.csv.policy.nosend in query_reference_value("csv.policy.nosend")
-	# input.csv.policy.domain in query_reference_value("csv.policy.domain")
-	# input.csv.policy.csv in query_reference_value("csv.policy.csv")
-	# input.csv.policy.csv3 in query_reference_value("csv.policy.csv3")
-	# input.csv.policy.asid_reuse in query_reference_value("csv.policy.asid_reuse")
-	# input.csv.policy.hsk_version in query_reference_value("csv.policy.hsk_version")
-	# input.csv.policy.cek_version in query_reference_value("csv.policy.cek_version")
-	# input.csv.policy.api_major in query_reference_value("csv.policy.api_major")
-	# input.csv.policy.api_minor in query_reference_value("csv.policy.api_minor")
-	# input.csv.user_pubkey_digest in query_reference_value("csv.user_pubkey_digest")
-
-	# Check kernel command line parameters have the expected value for any supported algorithm
+	input.csv.policy.nodbg == 1
+	input.csv.policy.noks == 1
 	validate_kernel_cmdline_uefi(input.csv.uefi_event_logs)
-
-	# Check /etc measurements
-	# validate_aael_etc_measurements(input.csv.uefi_event_logs)
-	# Check cryptpilot config. Uncomment this due to your need
-	# validate_cryptpilot_config(input.csv.uefi_event_logs)
 }
 
 file_system := 2 if {
-	input.csv
-
-	# Check /system, /lib, /include measurements
-	# validate_aael_system_measurements(input.csv.uefi_event_logs)
-
-	# Check rootfs integrity
-	# validate_cryptpilot_fde(input.tpm.uefi_event_logs)
-	# Check measured files - iterate through all file measurements
-	# validate_aael_file_measurements(input.tpm.uefi_event_logs)
+	validate_aael_file_measurements(input.csv.verified_aael, query_reference_value("aael.csv.required_files"))
 }
 
 ##### SYSTEM
 
-executables := 3 if {
-	# Check AI model measurement
-	validate_aael_model_measurements(input.system.uefi_event_logs)
-}
-
-hardware := 2 if {
-	input.system
-}
-
-configuration := 2 if {
-	input.system
-}
-
-file_system := 2 if {
-	input.system
-}
+# Software observations are still reported in the EAR. They do not
+# establish the trust needed for affirmative claims in this policy.

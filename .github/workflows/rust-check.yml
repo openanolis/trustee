@@ -135,7 +135,10 @@ jobs:
                 "result": {"type": "any"}
               }
             }]' > "$capabilities_file"
-          for file in attestation-service/src/token/*.rego;
+          for file in attestation-service/src/token/*.rego \
+                      helm-chart/trustee/files/ear_default_policy_cpu.rego \
+                      rpm/challenge-ra-policy.rego policy/pai_default.rego \
+                      kbs/src/policy_engine/opa/default_policy.rego
           do
             opa check --capabilities "$capabilities_file" "$file"
           done
