@@ -9,11 +9,7 @@
 //! deliberately do *not* enable `dcap-qvl`'s `report` feature, which would pull
 //! in `reqwest` 0.13 / `aws-lc-sys`).
 //!
-//! Crypto backend: `dcap-qvl` is used with its `ring` crypto backend. `ring`
-//! statically links its own crypto (no external shared library), and — unlike
-//! the RustCrypto stack — builds on Rust 1.76, so this backend has the same
-//! toolchain requirement as the default (FFI) build. With the feature disabled,
-//! Cargo prunes this whole subtree, so it has no effect on the default build.
+//! The Rust backend uses `ring` and is selected by the `tdx-dcap-rust` feature.
 //!
 //! PCCS configuration: one or more collateral endpoints are resolved from, in
 //! order, the `PCCS_URLS` environment variable, the legacy `PCCS_URL`, the
@@ -34,17 +30,12 @@
 //! data embeds the PCK certificate chain (PCK cert type 5), which is what cloud
 //! TDX quotes use. Other certification data types return a clear error.
 //!
-//! The [`TcbVerificationResult`] returned here is populated to match the fields
-//! the DCAP QVL (FFI) backend exposes, including `tcb_level_date_tag`, which is
-//! reproduced by re-running Intel QVL's TCB-level matching over the platform TCB
-//! (SGX TCB components + PCE SVN from the PCK certificate, TDX TEE TCB SVN from
-//! the TD report).
+//! The TCB result and collateral validity window come from the verified QVL claims.
 
 use anyhow::{anyhow, bail, Context, Result};
 use asn1_rs::{Any, FromDer, Oid};
-use dcap_qvl::tcb_info::{TcbComponents, TcbInfo, TcbLevel};
-use dcap_qvl::verify::{QuoteVerifier, VerifiedReport};
-use dcap_qvl::QuoteCollateralV3;
+use dcap_qvl::verify::QuoteVerifier;
+use dcap_qvl::{QuoteCollateralV3, QuotePolicy, TcbStatus};
 use log::{debug, info, warn};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -67,7 +58,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 ))]
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::tdx::quote::{parse_tdx_quote, TcbVerificationResult};
+use crate::tdx::quote::TcbVerificationResult;
 use crate::{DependencyStatus, VerifierError};
 
 fn pccs_unavailable<E>(source: E) -> anyhow::Error
@@ -128,14 +119,8 @@ const PCCS_URLS_ENV: &str = "PCCS_URLS";
 const PCCS_HTTP_TIMEOUT_SECS: &str = "PCCS_HTTP_TIMEOUT_SECS";
 const DEFAULT_PCCS_HTTP_TIMEOUT_SECS: u64 = 60;
 
-/// TEE type for TDX, matching the value the FFI backend reports in
-/// `TcbVerificationResult::tee_type`.
-const TEE_TYPE_TDX: u32 = 0x0000_0081;
-
 /// Intel SGX extension OID (`1.2.840.113741.1.13.1`) and the sub-OIDs used here.
 const OID_SGX_EXTENSION: &[u64] = &[1, 2, 840, 113741, 1, 13, 1];
-const OID_SGX_TCB: &[u64] = &[1, 2, 840, 113741, 1, 13, 1, 2];
-const OID_SGX_PCESVN: &[u64] = &[1, 2, 840, 113741, 1, 13, 1, 2, 17];
 const OID_SGX_FMSPC: &[u64] = &[1, 2, 840, 113741, 1, 13, 1, 4];
 
 /// Injectable PCCS base URL overrides (pure-lib / wasm host). When set, take
@@ -849,38 +834,28 @@ pub async fn ecdsa_quote_verification(
         }
     };
 
-    let real_now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-
-    let dates = CollateralDates::parse(&collateral).map_err(pccs_bad_response)?;
-    let collateral_expired = real_now >= dates.earliest_expiration_date;
-    debug!(
-        "dcap-qvl backend: fmspc={fmspc} now={real_now} tcb_next={} expired={collateral_expired}",
-        dates.tcb_info.next_update
-    );
-
-    // Match the FFI (DCAP QVL) backend, which defers these to the policy engine
-    // rather than hard-failing:
-    //   * allow_debug / allow_service_td  -> debug and service TDs are accepted;
-    //   * allow_expired                   -> expired collateral (TCB info / QE
-    //     identity past its `nextUpdate`) is non-fatal. Signatures and
-    //     certificate chains are still fully verified; only the freshness check
-    //     is relaxed. The real expiry is reported to the policy via
-    //     `collateral_expired` below. This mirrors the FFI backend and, in
-    //     particular, tolerates a PCCS that serves stale collateral for a
-    //     platform's FMSPC.
-    let report = QuoteVerifier::new_prod()
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let claims = QuoteVerifier::new_prod()
         .allow_debug(true)
         .allow_service_td(true)
         .allow_expired(true)
-        .verify(quote, &collateral, real_now as u64)
+        .verify_with_policy(quote, &collateral, now, &QuotePolicy::claims_only(now))
         .map_err(|source| VerifierError::VerificationFailed {
             source: anyhow!("dcap-qvl quote verification failed: {source:#}"),
         })?;
 
-    build_result(quote, &leaf_der, &report, &dates, collateral_expired)
+    Ok(TcbVerificationResult {
+        tcb_status_code: status_to_code(claims.tcb.status),
+        tcb_status: claims.tcb.status.to_string(),
+        collateral_expired: now >= claims.earliest_expiration_date,
+        earliest_issue_date: claims.earliest_issue_date.try_into()?,
+        latest_issue_date: claims.latest_issue_date.try_into()?,
+        earliest_expiration_date: claims.earliest_expiration_date.try_into()?,
+        tcb_level_date_tag: claims.platform.tcb_date_tag.try_into()?,
+        tcb_eval_ref_num: claims.tcb.eval_data_number,
+        advisory_ids: claims.tcb.advisory_ids.join(","),
+        tee_type: claims.tee_type,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -938,44 +913,6 @@ fn extract_fmspc_and_ca(leaf_der: &[u8]) -> Result<(String, &'static str)> {
     };
 
     Ok((fmspc, ca))
-}
-
-/// Extract the platform SGX TCB: 16 component SVNs and the PCE SVN, from the
-/// PCK certificate's SGX extension. Needed to reproduce TCB-level matching.
-fn extract_platform_sgx_tcb(leaf_der: &[u8]) -> Result<([u8; 16], u16)> {
-    let (_, cert) =
-        X509Certificate::from_der(leaf_der).context("failed to parse PCK leaf certificate")?;
-    let sgx_ext = sgx_extension(&cert)?;
-    let entries = parse_der_seq_of_pairs(sgx_ext)?;
-
-    let tcb_val = entries
-        .iter()
-        .find(|(oid, _)| oid == &arcs_str(OID_SGX_TCB))
-        .map(|(_, v)| v)
-        .context("SGX extension is missing the TCB entry")?;
-    // The TCB value is itself a SEQUENCE of (OID, value) pairs.
-    let tcb_entries = parse_der_seq_of_pairs(tcb_val).context("failed to parse SGX TCB entry")?;
-
-    let mut comps = [0u8; 16];
-    for (n, comp) in comps.iter_mut().enumerate() {
-        // Component OIDs are 1.2.840.113741.1.13.1.2.<n+1> for n in 0..16.
-        let mut oid = OID_SGX_TCB.to_vec();
-        oid.push((n + 1) as u64);
-        let v = tcb_entries
-            .iter()
-            .find(|(o, _)| o == &arcs_str(&oid))
-            .map(|(_, v)| v)
-            .with_context(|| format!("SGX TCB component {} missing", n + 1))?;
-        *comp = der_integer_u64(v)? as u8;
-    }
-    let pcesvn_val = tcb_entries
-        .iter()
-        .find(|(o, _)| o == &arcs_str(OID_SGX_PCESVN))
-        .map(|(_, v)| v)
-        .context("SGX TCB PCESVN missing")?;
-    let pcesvn = der_integer_u64(pcesvn_val)? as u16;
-
-    Ok((comps, pcesvn))
 }
 
 fn sgx_extension<'a>(cert: &'a X509Certificate<'a>) -> Result<&'a [u8]> {
@@ -1152,176 +1089,27 @@ async fn get_with_header(
 }
 
 // ---------------------------------------------------------------------------
-// Result mapping (including TCB-level matching for tcb_level_date_tag)
+// Result mapping
 // ---------------------------------------------------------------------------
 
-/// Collateral issue/expiration dates (union of TCB info and QE identity),
-/// parsed once so they can be used both to clamp the verification timestamp and
-/// to populate the result.
-struct CollateralDates {
-    tcb_info: TcbInfo,
-    earliest_issue_date: i64,
-    latest_issue_date: i64,
-    earliest_expiration_date: i64,
-}
-
-impl CollateralDates {
-    fn parse(collateral: &QuoteCollateralV3) -> Result<Self> {
-        let tcb_info: TcbInfo =
-            serde_json::from_str(&collateral.tcb_info).context("failed to parse tcb_info JSON")?;
-        let qe_identity: serde_json::Value = serde_json::from_str(&collateral.qe_identity)
-            .context("failed to parse qe_identity JSON")?;
-
-        let tcb_issue = parse_iso8601(&tcb_info.issue_date)?;
-        let tcb_next = parse_iso8601(&tcb_info.next_update)?;
-        let qe_issue = qe_identity
-            .get("issueDate")
-            .and_then(|v| v.as_str())
-            .map(parse_iso8601)
-            .transpose()?;
-        let qe_next = qe_identity
-            .get("nextUpdate")
-            .and_then(|v| v.as_str())
-            .map(parse_iso8601)
-            .transpose()?;
-
-        Ok(Self {
-            earliest_issue_date: qe_issue.map_or(tcb_issue, |q| tcb_issue.min(q)),
-            latest_issue_date: qe_issue.map_or(tcb_issue, |q| tcb_issue.max(q)),
-            earliest_expiration_date: qe_next.map_or(tcb_next, |q| tcb_next.min(q)),
-            tcb_info,
-        })
-    }
-}
-
-fn build_result(
-    quote: &[u8],
-    leaf_der: &[u8],
-    report: &VerifiedReport,
-    dates: &CollateralDates,
-    collateral_expired: bool,
-) -> Result<TcbVerificationResult> {
-    // Reproduce Intel QVL TCB-level matching to recover the matched level's
-    // tcb_date (`tcb_level_date_tag`).
-    let tcb_level_date_tag = match matched_tcb_level(quote, leaf_der, &dates.tcb_info) {
-        Ok(level) => parse_iso8601(&level.tcb_date)?,
-        Err(e) => {
-            debug!("dcap-qvl backend: could not resolve matched TCB level: {e:#}");
-            0
-        }
-    };
-
-    Ok(TcbVerificationResult {
-        tcb_status: report.status.clone(),
-        tcb_status_code: status_to_code(&report.status),
-        collateral_expired,
-        earliest_issue_date: dates.earliest_issue_date,
-        latest_issue_date: dates.latest_issue_date,
-        earliest_expiration_date: dates.earliest_expiration_date,
-        tcb_level_date_tag,
-        tcb_eval_ref_num: dates.tcb_info.tcb_evaluation_data_number,
-        advisory_ids: report.advisory_ids.join(","),
-        tee_type: TEE_TYPE_TDX,
-    })
-}
-
-/// Find the TCB level the platform is at, mirroring Intel QVL: canonically
-/// sort the levels (highest TCB first) and return the first level the platform
-/// satisfies component-wise.
-fn matched_tcb_level<'a>(
-    quote: &[u8],
-    leaf_der: &[u8],
-    tcb_info: &'a TcbInfo,
-) -> Result<&'a TcbLevel> {
-    let (sgx_comps, pcesvn) = extract_platform_sgx_tcb(leaf_der)?;
-    let is_tdx = tcb_info.version >= 3 && tcb_info.id == "TDX";
-
-    // Platform TDX TEE TCB SVN from the TD report.
-    let tdx_svn: [u8; 16] = if is_tdx {
-        let parsed = parse_tdx_quote(quote)?;
-        parsed
-            .tcb_svn()
-            .try_into()
-            .map_err(|_| anyhow!("unexpected TDX TEE TCB SVN length"))?
-    } else {
-        [0u8; 16]
-    };
-
-    // Canonical order: SGX components desc, then PCE SVN desc, then TDX
-    // components desc (matches Intel QVL / dcap-qvl `canonicalize_tcb_levels`).
-    let mut levels: Vec<&TcbLevel> = tcb_info.tcb_levels.iter().collect();
-    levels.sort_by(|a, b| {
-        svns(&b.tcb.sgx_components)
-            .cmp(&svns(&a.tcb.sgx_components))
-            .then(b.tcb.pce_svn.cmp(&a.tcb.pce_svn))
-            .then(svns(&b.tcb.tdx_components).cmp(&svns(&a.tcb.tdx_components)))
-    });
-
-    for level in levels {
-        if platform_meets(level, &sgx_comps, pcesvn, &tdx_svn, is_tdx) {
-            return Ok(level);
-        }
-    }
-    bail!("no TCB level matched the platform")
-}
-
-fn platform_meets(
-    level: &TcbLevel,
-    sgx_comps: &[u8; 16],
-    pcesvn: u16,
-    tdx_svn: &[u8; 16],
-    is_tdx: bool,
-) -> bool {
-    for (i, c) in level.tcb.sgx_components.iter().enumerate() {
-        if sgx_comps.get(i).copied().unwrap_or(0) < c.svn {
-            return false;
-        }
-    }
-    if pcesvn < level.tcb.pce_svn {
-        return false;
-    }
-    if is_tdx {
-        for (i, c) in level.tcb.tdx_components.iter().enumerate() {
-            if tdx_svn.get(i).copied().unwrap_or(0) < c.svn {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn svns(comps: &[TcbComponents]) -> Vec<u8> {
-    comps.iter().map(|c| c.svn).collect()
-}
-
-/// Map a TCB status string to the numeric code the FFI backend reports in
-/// `TcbVerificationResult::tcb_status_code` (the `sgx_ql_qv_result_t` values).
-fn status_to_code(status: &str) -> u32 {
+/// Numeric `sgx_ql_qv_result_t` codes exposed by the FFI backend.
+fn status_to_code(status: TcbStatus) -> u32 {
     match status {
-        "UpToDate" => 0x0000_0000,
-        "ConfigurationNeeded" => 0x0000_A001,
-        "OutOfDate" => 0x0000_A002,
-        "OutOfDateConfigurationNeeded" => 0x0000_A003,
-        "InvalidSignature" => 0x0000_A004,
-        "Revoked" => 0x0000_A005,
-        "Unspecified" => 0x0000_A006,
-        "SWHardeningNeeded" => 0x0000_A007,
-        "ConfigurationAndSWHardeningNeeded" => 0x0000_A008,
-        _ => 0x0000_A006, // Unspecified
+        TcbStatus::UpToDate => 0x0000_0000,
+        TcbStatus::ConfigurationNeeded => 0x0000_A001,
+        TcbStatus::OutOfDate => 0x0000_A002,
+        TcbStatus::OutOfDateConfigurationNeeded => 0x0000_A003,
+        TcbStatus::Revoked => 0x0000_A005,
+        TcbStatus::SWHardeningNeeded => 0x0000_A007,
+        TcbStatus::ConfigurationAndSWHardeningNeeded => 0x0000_A008,
+        TcbStatus::TDRelaunchAdvised => 0x0000_A009,
+        TcbStatus::TDRelaunchAdvisedConfigurationNeeded => 0x0000_A00A,
     }
 }
 
 // ---------------------------------------------------------------------------
-// small DER / date helpers
+// DER helpers
 // ---------------------------------------------------------------------------
-
-fn parse_iso8601(s: &str) -> Result<i64> {
-    // PCS timestamps are RFC 3339, e.g. "2024-03-13T00:00:00Z".
-    let dt = chrono::DateTime::parse_from_rfc3339(s)
-        .or_else(|_| chrono::DateTime::parse_from_rfc3339(&format!("{s}Z")))
-        .with_context(|| format!("invalid timestamp: {s}"))?;
-    Ok(dt.timestamp())
-}
 
 /// Dotted-decimal string for an OID given as numeric arcs.
 fn arcs_str(arcs: &[u64]) -> String {
@@ -1351,16 +1139,6 @@ fn parse_der_seq_of_pairs(der: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
 fn der_octet_string(der: &[u8]) -> Result<Vec<u8>> {
     let (_, any) = Any::from_der(der).map_err(|e| anyhow!("DER parse error: {e}"))?;
     Ok(any.data.to_vec())
-}
-
-/// Interpret a raw DER value as an INTEGER and return it as u64.
-fn der_integer_u64(der: &[u8]) -> Result<u64> {
-    let (_, any) = Any::from_der(der).map_err(|e| anyhow!("DER parse error: {e}"))?;
-    let mut v: u64 = 0;
-    for &b in any.data {
-        v = (v << 8) | b as u64;
-    }
-    Ok(v)
 }
 
 fn find_sub(haystack: &[u8], needle: &[u8]) -> Option<usize> {
