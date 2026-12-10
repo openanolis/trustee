@@ -135,20 +135,8 @@ sha2 = { workspace = true, features = ["oid"] }
 sm3 = "0.4.2"
 tokio = { workspace = true, optional = true, default-features = false }
 intel-tee-quote-verification-rs = { version = "0.3.0", optional = true }
-# TDX/SGX DCAP quote verification (used with its `ring` backend), by the `tdx-dcap-rust`
-# backend. Only the offline `verify` core is used (no `report` feature), so no
-# aws-lc / reqwest 0.13 is pulled in; collateral is fetched with the verifier's
-# own reqwest. Pinned to 0.4.1 for MSRV/dependency-tree stability.
-#
-# dcap-qvl fork adding a `QuoteVerifier::allow_expired` option, used by the
-# pure-Rust TDX verifier backend (feature `tdx-dcap-rust`) to treat expired
-# collateral as non-fatal, matching the Intel DCAP QVL (FFI) backend. The fork
-# only relaxes the freshness check and fix perfmon bit check; signature/chain
-# verification is unchanged.
-# See https://github.com/inclavare-containers/dcap-qvl/tree/v0.4.1-allow-expired
-# (based on Phala-Network/dcap-qvl v0.4.1). This patch is inert for the default
-# build, which does not enable `tdx-dcap-rust` and never compiles dcap-qvl.
-dcap-qvl = { git = "https://github.com/inclavare-containers/dcap-qvl", rev = "d8a260d8c87619cce607f24d16d8bd474b458592", default-features = false, features = [
+# Use the fork's signed TCB Info / QE Identity expiry reporting for downstream appraisal.
+dcap-qvl = { git = "https://github.com/inclavare-containers/dcap-qvl", rev = "b7c1d3b8cb9479ae3c82d58da3924ea1b1065680", default-features = false, features = [
     "std",
     "ring",
     "default-x509",
