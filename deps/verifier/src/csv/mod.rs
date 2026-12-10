@@ -246,10 +246,15 @@ impl Verifier for CsvVerifier {
                     ccel.replay_and_match(compare_obj)?;
                     info!("EventLog integrity check succeeded.");
 
-                    claims.as_object_mut().expect("Must be an object").insert(
-                        "uefi_event_logs".to_string(),
-                        serde_json::to_value(ccel.clone().log)?,
-                    );
+                    // The default AAEL PCR maps to CSV RTMR4.
+                    match ccel.aael_from_replayed_registers(TcgAlgorithm::Sm3, &[4]) {
+                        std::result::Result::Ok(entries) if !entries.is_empty() => {
+                            claims["verified_aael"] = serde_json::to_value(entries)?;
+                        }
+                        std::result::Result::Ok(_) => {}
+                        Err(error) => warn!("CSV AAEL cannot be appraised: {error}"),
+                    }
+                    claims["uefi_event_logs"] = serde_json::to_value(ccel.log)?;
                 }
                 Ok((claims, "cpu".to_string()))
             }

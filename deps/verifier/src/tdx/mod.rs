@@ -227,7 +227,8 @@ async fn verify_evidence(
     info!("MRCONFIGID check succeeded.");
 
     // Verify Integrity of CC Eventlog
-    let mut ccel_option = Option::default();
+    let mut ccel_option = None;
+    let mut verified_aael = None;
     if let Some(el) = &evidence.cc_eventlog {
         let ccel_data = decode_base64(el, "cc_eventlog")?;
         let ccel = CcEventLog::try_from(ccel_data).map_err(|source| {
@@ -236,7 +237,6 @@ async fn verify_evidence(
                 source: anyhow!("{source:?}"),
             }
         })?;
-        ccel_option = Some(ccel.clone());
         let compare_obj: Vec<ReferenceMeasurement> = vec![
             ReferenceMeasurement {
                 index: 1,
@@ -266,6 +266,16 @@ async fn verify_evidence(
                 source: anyhow!("{source:?}"),
             })?;
         info!("EventLog integrity check succeeded.");
+
+        // The default AAEL PCR maps to RTMR3 (CCEL index 4).
+        match ccel.aael_from_replayed_registers(TcgAlgorithm::Sha384, &[4]) {
+            std::result::Result::Ok(entries) if !entries.is_empty() => {
+                verified_aael = Some(serde_json::to_value(entries)?);
+            }
+            std::result::Result::Ok(_) => {}
+            Err(error) => warn!("TDX AAEL cannot be appraised: {error}"),
+        }
+        ccel_option = Some(ccel);
     } else {
         warn!("No Eventlog included inside the TDX evidence.");
     }
@@ -273,6 +283,10 @@ async fn verify_evidence(
     let mut tdx_attestation_claims: serde_json::Value =
         generate_parsed_claim(quote, ccel_option, Some(tcb_verification_result))?
             as serde_json::Value;
+
+    if let Some(entries) = verified_aael {
+        tdx_attestation_claims["verified_aael"] = entries;
+    }
 
     if let Some(gpu_evidence) = evidence.gpu_evidence {
         ensure!(
