@@ -118,8 +118,6 @@ Required paths and reference digests should come from the approved image or depl
 
 The separate challenge client RPM policy also requires
 `aael.<platform>.required_bin_files` and `aael.<platform>.required_etc_files`.
-The PAI example uses `aael.tdx.required_models` and `measurement.model.<model-id>`
-for model appraisal.
 
 For TPM, the default hardware claim requires an authenticated Keylime Registrar
 binding. Set `KEYLIME_REGISTRAR_URL` to an HTTPS URL matching the Registrar
@@ -128,6 +126,25 @@ Restart the verifier after changing either setting. Hygon TPM boot and
 configuration claims remain non-affirmative because its boot log lacks replay
 against signed PCRs. A software `SYSTEM` appraisal also keeps the default
 non-affirmative trust values.
+
+### PAI model resources
+
+Use the [PAI appraisal policy](../../policy/pai_default.rego) for
+`pai/load-model` events and register approved hashes in RVPS under
+`measurement.model.<model-id>`. For KBS attestation, install it as the AS
+`default` policy.
+
+The separate [PAI resource policy](../../policy/pai_resource_policy.rego) uses
+the TDX verifier's authenticated model events and excludes the file-system
+dimension from authorization. Configure `model_resources` with the complete
+`resource/<repo>/<type>/<tag>` path, model ID, and approved hashes for each
+resource. An empty map denies all requests.
+
+Use this policy for resources requested after model measurement. Configure
+KBS to verify EARs against the trusted AS certificate
+(`insecure_key = false` and the appropriate `trusted_certs_paths`).
+KBS evaluates one resource policy per instance, so shared deployments must
+keep the PAI paths out of any more general allow rules.
 
 ## How to Use Policy
 

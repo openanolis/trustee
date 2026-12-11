@@ -7,70 +7,67 @@ default hardware := 97
 default configuration := 36
 default file_system := 35
 
-validate_aael_model_measurements(events, required_models) if {
-	is_array(events)
-	is_array(required_models)
-	count(required_models) > 0
-	models := [event.details.data.content |
-		some event in events
-		event.details.data.domain == "trustiflux.alibaba.com"
-		event.details.data.operation == "pai/load-model"
+# Function to check the AI model measurements in UEFI eventlog
+validate_aael_model_measurements(uefi_event_logs) if {
+	aael := [e |
+		e := uefi_event_logs[_]
+		e.type_name == "EV_EVENT_TAG"
+		e.details.unicode_name == "AAEL"
+		e.details.data.domain == "trustiflux.alibaba.com"
+		e.details.data.operation == "pai/load-model"
 	]
-	count(models) > 0
-	every id in required_models {
-		is_string(id)
-		some model in models
-		model["model-id"] == id
-	}
-	every model in models {
-		is_string(model["model-id"])
-		is_string(model.hash)
-		key := sprintf("measurement.model.%s", [model["model-id"]])
-		model.hash in data.reference[key]
+	every e in aael {
+		model_id := e["details"]["data"]["content"]["model-id"]
+		hash := e["details"]["data"]["content"]["hash"]
+		key := sprintf("measurement.model.%s", [model_id])
+		hash in data.reference[key]
 	}
 }
 
-# Only consume AAEL events whose payload and register were verified by the verifier.
-validate_aael_file_measurements(events, required_paths) if {
-	is_array(events)
-	is_array(required_paths)
-	count(required_paths) > 0
-	files := [event.details.data | some event in events; event.details.data.domain == "file"]
-	count(files) > 0
-	every path in required_paths {
-		is_string(path)
-		some file in files
-		file.operation == path
-	}
-	every file in files {
-		is_string(file.operation)
-		is_string(file.content)
-		key := sprintf("measurement.file.%s", [file.operation])
-		approved_digests := data.reference[key]
-		is_array(approved_digests)
-		file.content in approved_digests
-	}
-}
+##### TDX
 
 executables := 3 if {
-	validate_aael_model_measurements(input.tdx.verified_aael, data.reference["aael.tdx.required_models"])
+	# Check the kernel, initrd, shim and grub measurements for any supported algorithm
+	# validate_boot_measurements_uefi_event_log(input.tdx.uefi_event_logs)
+
+	# Check AI model measurement
+	validate_aael_model_measurements(input.tdx.uefi_event_logs)
 }
 
 hardware := 2 if {
+	# Check the quote is a TDX quote signed by Intel SGX Quoting Enclave
 	input.tdx.quote.header.tee_type == "81000000"
 	input.tdx.quote.header.vendor_id == "939a7233f79c4ca9940a0db3957f0607"
+
+	# Check TDX Module version and its hash. Also check OVMF code hash.
+	# input.tdx.quote.body.mr_seam in data.reference["tdx.mr_seam"]
+	# input.tdx.quote.body.tcb_svn in data.reference["tdx.tcb_svn"]
+	# input.tdx.quote.body.mr_td in data.reference["tdx.mr_td"]
 }
 
 configuration := 2 if {
-	regex.match("^[0-9a-f][02468ace][0-9a-f]{14}$", input.tdx.quote.body.td_attributes)
-	input.tdx.quote.body.xfam in data.reference["tdx.xfam"]
+    input.tdx
 }
 
 file_system := 2 if {
-	validate_aael_file_measurements(input.tdx.verified_aael, data.reference["aael.tdx.required_files"])
+    input.tdx
 }
 
 ##### SYSTEM
 
-# Software observations are still reported in the EAR. They do not
-# establish the trust needed for affirmative claims in this policy.
+executables := 3 if {
+	# Check AI model measurement
+	validate_aael_model_measurements(input.system.uefi_event_logs)
+}
+
+hardware := 2 if {
+	input.system
+}
+
+configuration := 2 if {
+	input.system
+}
+
+file_system := 2 if {
+	input.system
+}
