@@ -70,79 +70,10 @@ RUST_LOG=off confidential-data-hub get-resource --resource-uri kbs://my-repo/my-
 
 资源策略有非常灵活的可定制空间，可以根据输入`input`的远程证明结果令牌Body Claims内容对客户端进行分类，根据输入`data`的三段式资源路径对资源进行分类，在执行逻辑中编写判断是否允许某类资源向某类客户端进行下发。
 
-Trustee提供了一个默认策略，即检查客户端是否运行在一个通过了远程证明验证，且信任向量中的四个维度都是可信的环境中，如果是，就放行一切资源请求：
+[默认资源策略](../kbs/src/policy_engine/opa/default_policy.rego)要求 `cpu0` 的
+`configuration`、`executables`、`file-system`、`hardware` 四个声明均为 2 到 31 的整数。
+`SYSTEM` 软件证据会被拒绝。基础 SNP 的文件系统声明是 `0`，只需要硬件和启动度量的 SNP 资源应配置独立的策略并检查已批准的 `snp.measurement`。
 
-
-```
-# Resource Policy (Default)
-# -------------------------
-#
-# This default KBS resource policy decides whether a requester is allowed to
-# access a resource based on the Attestation Claims (input) and the resource
-# path (data). It is tailored for EAR tokens:
-#
-# - Resource path (data):
-#   {
-#     "resource-path": "<REPO>/<TYPE>/<TAG>"
-#   }
-#   The path is a string with three segments, e.g. "repo/key/prod".
-#
-# - Attestation Claims (input):
-#   When using EAR tokens, the trustworthiness vector is expected under:
-#     input.submods["cpu0"]["ear.trustworthiness-vector"]
-#   where the trust vector contains (at least):
-#     configuration, executables, file_system, hardware
-#
-# Default decision:
-#   Allow only when cpu0 reports trusted levels for ALL the four dimensions
-#   according to the current policy threshold (<= 32 by default):
-#     configuration, executables, file_system, hardware.
-#   Otherwise deny.
-#
-# Note:
-# - If cpu0 is not present in the EAR claims, the request is denied.
-# - You can further extend this file by adding platform recognizers based on
-#   annotated-evidence (e.g. input.submods["cpu0"]["ear.veraison.annotated-evidence"].tdx)
-#   or by adding per-repository rules.
-
-package policy
-
-import rego.v1
-
-default allow = false
-
-# ---------------------------
-# Resource path helpers
-# ---------------------------
-resource_path := data["resource-path"]
-path_parts := split(resource_path, "/")
-
-is_repo(name) if { count(path_parts) == 3; path_parts[0] == name }
-is_type(t)    if { count(path_parts) == 3; path_parts[1] == t }
-is_tag(tag)   if { count(path_parts) == 3; path_parts[2] == tag }
-
-# ---------------------------
-# EAR helpers (cpu0-only)
-# ---------------------------
-
-# All four core dimensions must satisfy the trust threshold (<= 32)
-core4_strict(tv) if {
-	tv.configuration <= 32
-	tv.executables <= 32
-	tv.file_system <= 32
-	tv.hardware <= 32
-}
-
-# ---------------------------
-# Default decision
-# ---------------------------
-
-allow if {
-	# cpu0 must exist
-	s := input.submods["cpu0"]
-	# cpu0 must carry a trustworthiness vector
-	tv := s["ear.trustworthiness-vector"]
-	# and it must satisfy the strict condition
-	core4_strict(tv)
-}
-```
+升级已有实例时，通过管理接口更新并读回生效的 AS 和 KBS 策略。
+默认策略仅在策略文件或共享存储中的策略不存在时初始化。按旧基线摘要识别需要迁移的实例，逐份审核定制策略。
+切换后用新签发的证明验证实际资源访问，并按已配置的 EAR 有效期处理存量令牌。

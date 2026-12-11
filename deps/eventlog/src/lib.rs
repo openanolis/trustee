@@ -129,6 +129,48 @@ impl CcEventLog {
         }
         Ok(())
     }
+
+    /// Project AAEL entries from registers already replayed against a signed
+    /// quote. Use only registers dedicated to AAEL. Every entry in those
+    /// registers must bind its tagged payload to the digest used for replay.
+    pub fn aael_from_replayed_registers(
+        &self,
+        algorithm: TcgAlgorithm,
+        registers: &[u32],
+    ) -> Result<Vec<&EventlogEntry>> {
+        self.log
+            .iter()
+            .filter(|entry| registers.contains(&entry.index))
+            .map(|entry| {
+                anyhow::ensure!(
+                    entry.event_type == TcgEventType::EvEventTag
+                        && entry.details.unicode_name.as_deref() == Some("AAEL"),
+                    "Unexpected event type in AAEL register {}",
+                    entry.index
+                );
+                let data = STANDARD.decode(&entry.event)?;
+                let payload_digest = match algorithm {
+                    TcgAlgorithm::Sha256 => Sha256::digest(&data).to_vec(),
+                    TcgAlgorithm::Sha384 => Sha384::digest(&data).to_vec(),
+                    TcgAlgorithm::Sm3 => Sm3::digest(&data).to_vec(),
+                    _ => bail!("Unsupported AAEL hash algorithm {algorithm:?}"),
+                };
+                let mut digests = entry
+                    .digests
+                    .iter()
+                    .filter(|digest| digest.alg == algorithm);
+                anyhow::ensure!(
+                    digests
+                        .next()
+                        .is_some_and(|digest| digest.digest == payload_digest)
+                        && digests.next().is_none(),
+                    "AAEL payload digest mismatch in register {}",
+                    entry.index
+                );
+                Ok(entry)
+            })
+            .collect()
+    }
 }
 
 fn collect_digests_by_index(ccel: &[EventlogEntry]) -> HashMap<u32, Vec<ElDigest>> {
@@ -276,11 +318,11 @@ fn parse_eventlog_entry(
         .gread_with::<u32>(&mut index, LE)
         .map_err(|_| anyhow!("Cannot read event data size"))? as usize;
 
-    if data.len() < event_data_size {
-        bail!("Data is too short: expected at least {event_data_size} bytes");
-    }
-
-    let event_data_raw = data[index..(index + event_data_size)].to_vec();
+    let event_data_raw = data
+        .get(index..)
+        .and_then(|remaining| remaining.get(..event_data_size))
+        .ok_or_else(|| anyhow!("Data is too short: expected at least {event_data_size} bytes"))?
+        .to_vec();
     index += event_data_size;
 
     let event = STANDARD.encode(&event_data_raw);
@@ -394,6 +436,24 @@ mod tests {
             serde_json::from_str(&expected_json_str).expect("parsing expected json failed");
 
         assert_json_eq!(expected, json);
+    }
+
+    #[test]
+    fn aael_projection_requires_matching_event_payload_and_register_bank() {
+        let raw = fs::read("./test_data/CCEL_AAEL_alibabacloud").unwrap();
+        let mut log = CcEventLog::try_from(raw).unwrap();
+        let entries = log
+            .aael_from_replayed_registers(TcgAlgorithm::Sha384, &[4])
+            .unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(log
+            .aael_from_replayed_registers(TcgAlgorithm::Sha256, &[4])
+            .is_err());
+        let entry = log.log.iter_mut().find(|entry| entry.index == 4).unwrap();
+        entry.event = STANDARD.encode(b"invalid tagged payload");
+        assert!(log
+            .aael_from_replayed_registers(TcgAlgorithm::Sha384, &[4])
+            .is_err());
     }
 
     #[rstest]

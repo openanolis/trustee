@@ -216,6 +216,50 @@ mod tests {
         .to_string()
     }
 
+    #[rstest]
+    #[case::affirming(Some(json!(2)), Some(json!({"tdx": {}})), true)]
+    #[case::upper_bound(Some(json!(31)), None, true)]
+    #[case::missing(None, None, false)]
+    #[case::no_claim(Some(json!(0)), Some(json!({"snp": {}})), false)]
+    #[case::unknown(Some(json!(1)), None, false)]
+    #[case::warning(Some(json!(32)), None, false)]
+    #[case::contraindicated(Some(json!(97)), None, false)]
+    #[case::nonstandard(Some(json!(-2)), None, false)]
+    #[case::fractional(Some(json!(2.5)), None, false)]
+    #[case::boolean(Some(json!(false)), None, false)]
+    #[case::string(Some(json!("2")), None, false)]
+    #[case::null(Some(json!(null)), None, false)]
+    #[case::system(Some(json!(2)), Some(json!({"system": {}})), false)]
+    #[case::system_with_null_value(Some(json!(2)), Some(json!({"system": null})), false)]
+    #[case::malformed_evidence(Some(json!(2)), Some(json!([])), false)]
+    fn default_policy_requires_affirmative_claims(
+        #[case] file_system: Option<serde_json::Value>,
+        #[case] evidence: Option<serde_json::Value>,
+        #[case] expected: bool,
+    ) {
+        let mut vector = serde_json::Map::from_iter([
+            ("configuration".to_string(), json!(2)),
+            ("executables".to_string(), json!(3)),
+            ("hardware".to_string(), json!(2)),
+        ]);
+        if let Some(value) = file_system {
+            vector.insert("file-system".to_string(), value);
+        }
+        let mut cpu = json!({
+            "ear.trustworthiness-vector": vector,
+        });
+        if let Some(evidence) = evidence {
+            cpu["ear.veraison.annotated-evidence"] = evidence;
+        }
+        let input = json!({ "submods": { "cpu0": cpu } }).to_string();
+        let policy = include_str!("default_policy.rego").to_owned();
+
+        assert_eq!(
+            evaluate_policy(policy, "test/key/example", &input).unwrap(),
+            expected
+        );
+    }
+
     async fn set_policy_from_file(opa: &mut Opa, path: &str) -> Result<(), KbsPolicyEngineError> {
         let policy = std::fs::read(PathBuf::from(path.to_string())).unwrap();
         let policy = URL_SAFE_NO_PAD.encode(policy);

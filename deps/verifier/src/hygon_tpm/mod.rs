@@ -7,7 +7,7 @@ use ::eventlog::CcEventLog;
 use async_trait::async_trait;
 use base64::Engine;
 use eventlog_rs::{BiosEventlog, Eventlog};
-use log::{debug, info};
+use log::{debug, info, warn};
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey, EcPoint};
 use openssl::nid::Nid;
@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sm3::{Digest as Sm3Digest, Sm3};
 use std::collections::HashMap;
+use tss_esapi::interface_types::algorithm::HashingAlgorithm;
 use tss_esapi::structures::{Attest, AttestInfo, Signature};
 use tss_esapi::traits::UnMarshall;
 
@@ -62,9 +63,11 @@ impl Verifier for HygonTpmVerifier {
         let hygon_tpm_evidence = serde_json::from_value::<HygonTpmEvidence>(evidence)
             .context("Deserialize Hygon TPM evidence failed.")?;
 
-        if let Some(uuid) = &hygon_tpm_evidence.keylime_agent_uuid {
-            verify_registrar_binding(&hygon_tpm_evidence, uuid).await?;
-        }
+        let registrar_verified = if let Some(uuid) = &hygon_tpm_evidence.keylime_agent_uuid {
+            verify_registrar_binding(&hygon_tpm_evidence, uuid).await?
+        } else {
+            false
+        };
 
         for (algorithm, quote) in &hygon_tpm_evidence.quote {
             quote.verify_signature(&hygon_tpm_evidence.ak_pubkey)?;
@@ -74,7 +77,34 @@ impl Verifier for HygonTpmVerifier {
             }
         }
 
-        let claims = parse_hygon_tpm_evidence(hygon_tpm_evidence)?;
+        let registrar_verified = registrar_verified && !hygon_tpm_evidence.quote.is_empty();
+        let verified_aael = match registrar_verified
+            .then(|| {
+                let log = hygon_tpm_evidence.aa_eventlog.as_deref()?;
+                let quote = hygon_tpm_evidence.quote.get(PCR_BANK_SM3)?;
+                Some(crate::tpm::verified_tpm_aael(
+                    log,
+                    &quote.attest_body,
+                    &quote.pcrs,
+                    HashingAlgorithm::Sm3_256,
+                ))
+            })
+            .flatten()
+        {
+            Some(std::result::Result::Ok(entries)) => entries,
+            Some(Err(error)) => {
+                warn!("Hygon TPM AAEL cannot be appraised: {error}");
+                None
+            }
+            None => None,
+        };
+        let mut claims = parse_hygon_tpm_evidence(hygon_tpm_evidence)?;
+        if registrar_verified {
+            claims["registrar_verified"] = Value::Bool(true);
+        }
+        if let Some(entries) = verified_aael {
+            claims["verified_aael"] = entries;
+        }
         Ok((claims, "cpu".to_string()))
     }
 }
@@ -103,12 +133,13 @@ fn extract_sm2_signature_components(sig_b64: &str) -> Result<(BigNum, BigNum)> {
     Ok((r, s))
 }
 
-async fn verify_registrar_binding(evidence: &HygonTpmEvidence, uuid: &str) -> Result<()> {
+async fn verify_registrar_binding(evidence: &HygonTpmEvidence, uuid: &str) -> Result<bool> {
     let registrar = tpm_registrar::registrar_url();
 
     // Fetched over a shared, pooled HTTP client and cached per-UUID so that
     // repeated attestations for the same agent do not hit the registrar.
-    let results = tpm_registrar::get_agent_results(&registrar, uuid).await?;
+    let (results, authenticated) =
+        tpm_registrar::get_agent_results_with_trust(&registrar, uuid).await?;
     let get_str = |k: &str| -> Result<String> {
         results
             .get(k)
@@ -149,7 +180,7 @@ async fn verify_registrar_binding(evidence: &HygonTpmEvidence, uuid: &str) -> Re
         bail!("AK public key mismatch with keylime registrar");
     }
 
-    Ok(())
+    Ok(authenticated)
 }
 
 #[allow(dead_code)]
