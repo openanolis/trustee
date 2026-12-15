@@ -5,7 +5,7 @@
 %bcond_with check
 
 Name:           trustee
-Version:        1.10.2
+Version:        1.11.0
 Release:	    %{alinux_release}%{?dist}
 Summary:        Daemon services for attestation and secret distribution
 Group:          Applications/System
@@ -224,6 +224,15 @@ fi
 /var/lib/attestation/token/ear/policies/opa/default.rego
 
 %changelog
+* Tue Dec 15 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.0-1
+- Verifier: verify TDX-bound NVIDIA GPU evidence with local RIM or opt-in NRAS
+- Policy: authenticate AAEL measurements, bind TPM appraisal to registered
+  hardware and require affirmative trust claims for default KBS access
+- Policy: add separate PAI model appraisal and resource authorization policies
+- KBS: disable RSA1_5 responses and require RSA-OAEP-256 for resource envelopes
+- Storage: release MySQL migration locks on the session that acquired them
+- Shelter: add Trustee deployment recipes for cloud and local TDX VMs
+
 * Thu Nov 12 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.10.2-1
 - Storage: share KBS, AS, RVPS and Gateway state across replicas with
   transactional MySQL storage and fail-closed configuration validation
