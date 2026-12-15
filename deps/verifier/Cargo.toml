@@ -136,7 +136,7 @@ sm3 = "0.4.2"
 tokio = { workspace = true, optional = true, default-features = false }
 intel-tee-quote-verification-rs = { version = "0.3.0", optional = true }
 # Use the fork's signed TCB Info / QE Identity expiry reporting for downstream appraisal.
-dcap-qvl = { git = "https://github.com/inclavare-containers/dcap-qvl", rev = "b7c1d3b8cb9479ae3c82d58da3924ea1b1065680", default-features = false, features = [
+dcap-qvl = { git = "https://github.com/inclavare-containers/dcap-qvl", rev = "d0e224107ca0d8dfd56e5d204e0ed7f3d2b2ae81", default-features = false, features = [
     "std",
     "ring",
     "default-x509",

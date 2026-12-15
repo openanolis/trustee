@@ -35,8 +35,9 @@
 use anyhow::{anyhow, bail, Context, Result};
 use asn1_rs::{Any, FromDer, Oid};
 use dcap_qvl::verify::QuoteVerifier;
-use dcap_qvl::{QuoteCollateralV3, QuotePolicy, TcbStatus};
+use dcap_qvl::{QeIdentity, QuoteCollateralV3, QuotePolicy, TcbInfo, TcbStatus};
 use log::{debug, info, warn};
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -844,6 +845,10 @@ pub async fn ecdsa_quote_verification(
             source: anyhow!("dcap-qvl quote verification failed: {source:#}"),
         })?;
 
+    if let Some(td) = claims.report.as_td10() {
+        reject_td_profiling(td.td_attributes)?;
+    }
+
     Ok(TcbVerificationResult {
         tcb_status_code: status_to_code(claims.tcb.status),
         tcb_status: claims.tcb.status.to_string(),
@@ -856,6 +861,16 @@ pub async fn ecdsa_quote_verification(
         advisory_ids: claims.tcb.advisory_ids.join(","),
         tee_type: claims.tee_type,
     })
+}
+
+// QVL 0.7.1's allow_debug also permits profiling. Only DEBUG is deferred to policy.
+fn reject_td_profiling(td_attributes: [u8; 8]) -> Result<(), VerifierError> {
+    if td_attributes[0] & 0x70 != 0 {
+        return Err(VerifierError::VerificationFailed {
+            source: anyhow!("TD profiling is enabled"),
+        });
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -961,6 +976,14 @@ async fn fetch_collateral_with_fallback(
     }
 }
 
+// Parse signed metadata before caching so malformed responses remain retryable
+// PCCS errors. QVL verifies the original JSON and appraises its validity window.
+fn parse_pccs_dates(issue_date: &str, next_update: &str) -> Result<()> {
+    chrono::DateTime::parse_from_rfc3339(issue_date).map_err(pccs_bad_response)?;
+    chrono::DateTime::parse_from_rfc3339(next_update).map_err(pccs_bad_response)?;
+    Ok(())
+}
+
 async fn fetch_collateral(pccs_base_url: &str, fmspc: &str, ca: &str) -> Result<QuoteCollateralV3> {
     let client = pccs_http_client()?;
     debug!(
@@ -982,8 +1005,9 @@ async fn fetch_collateral(pccs_base_url: &str, fmspc: &str, ca: &str) -> Result<
     let tcb_info = tcb_json
         .get("tcbInfo")
         .context("TCB info response missing tcbInfo")
-        .map_err(pccs_bad_response)?
-        .to_string();
+        .map_err(pccs_bad_response)?;
+    let tcb = TcbInfo::deserialize(tcb_info).map_err(pccs_bad_response)?;
+    parse_pccs_dates(&tcb.issue_date, &tcb.next_update)?;
     let tcb_info_signature = hex::decode(
         tcb_json
             .get("signature")
@@ -1004,8 +1028,9 @@ async fn fetch_collateral(pccs_base_url: &str, fmspc: &str, ca: &str) -> Result<
     let qe_identity = qe_json
         .get("enclaveIdentity")
         .context("QE identity response missing enclaveIdentity")
-        .map_err(pccs_bad_response)?
-        .to_string();
+        .map_err(pccs_bad_response)?;
+    let qe = QeIdentity::deserialize(qe_identity).map_err(pccs_bad_response)?;
+    parse_pccs_dates(&qe.issue_date, &qe.next_update)?;
     let qe_identity_signature = hex::decode(
         qe_json
             .get("signature")
@@ -1042,10 +1067,10 @@ async fn fetch_collateral(pccs_base_url: &str, fmspc: &str, ca: &str) -> Result<
         root_ca_crl,
         pck_crl,
         tcb_info_issuer_chain,
-        tcb_info,
+        tcb_info: tcb_info.to_string(),
         tcb_info_signature,
         qe_identity_issuer_chain,
-        qe_identity,
+        qe_identity: qe_identity.to_string(),
         qe_identity_signature,
         pck_certificate_chain: None,
     })
@@ -1161,6 +1186,21 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn reject_profiling_independently_of_debug_and_perfmon() {
+        let mut attributes = [0, 0, 0, 0x10, 0, 0, 0, 0x80]; // PERFMON, SEPT_VE_DISABLE
+        super::reject_td_profiling(attributes).unwrap();
+        attributes[0] = 1; // DEBUG
+        super::reject_td_profiling(attributes).unwrap();
+        for flags in [0x10, 0x20, 0x40, 0x71] {
+            attributes[0] = flags;
+            assert!(matches!(
+                super::reject_td_profiling(attributes),
+                Err(crate::VerifierError::VerificationFailed { .. })
+            ));
+        }
+    }
 
     fn cache_key() -> CollateralCacheKey {
         CollateralCacheKey {
@@ -1476,11 +1516,15 @@ mod tests {
             .is_some());
     }
 
-    #[tokio::test]
-    async fn pccs_failure_falls_back_to_the_next_endpoint() {
+    async fn mock_pccs(metadata: QuoteCollateralV3) -> (String, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let backup = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
+            let tcb = format!(r#"{{"tcbInfo":{},"signature":"00"}}"#, metadata.tcb_info);
+            let qe = format!(
+                r#"{{"enclaveIdentity":{},"signature":"00"}}"#,
+                metadata.qe_identity
+            );
             for _ in 0..4 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut request = vec![0; 4_096];
@@ -1490,15 +1534,9 @@ mod tests {
                 let (extra_header, body) = if path.contains("pckcrl") {
                     ("SGX-PCK-CRL-Issuer-Chain: chain\r\n", "crl")
                 } else if path.contains("/tcb?") {
-                    (
-                        "TCB-Info-Issuer-Chain: chain\r\n",
-                        r#"{"tcbInfo":{},"signature":"00"}"#,
-                    )
+                    ("TCB-Info-Issuer-Chain: chain\r\n", tcb.as_str())
                 } else if path.contains("qe/identity") {
-                    (
-                        "SGX-Enclave-Identity-Issuer-Chain: chain\r\n",
-                        r#"{"enclaveIdentity":{},"signature":"00"}"#,
-                    )
+                    ("SGX-Enclave-Identity-Issuer-Chain: chain\r\n", qe.as_str())
                 } else {
                     ("", "00")
                 };
@@ -1511,6 +1549,48 @@ mod tests {
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
+        (url, server)
+    }
+
+    fn sample_collateral() -> QuoteCollateralV3 {
+        serde_json::from_str(include_str!("../../../test_data/tdx_collateral.json")).unwrap()
+    }
+
+    async fn assert_pccs_bad_response(metadata: QuoteCollateralV3) {
+        let (url, _) = mock_pccs(metadata).await;
+        let error = fetch_collateral_with_fallback(&[url], "50806F000000", "platform")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<crate::VerifierError>(),
+            Some(crate::VerifierError::DependencyBadResponse {
+                dependency: "PCCS",
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn missing_pccs_tcb_field_is_a_dependency_error() {
+        let mut metadata = sample_collateral();
+        let mut tcb: serde_json::Value = serde_json::from_str(&metadata.tcb_info).unwrap();
+        tcb.as_object_mut().unwrap().remove("nextUpdate");
+        metadata.tcb_info = tcb.to_string();
+        assert_pccs_bad_response(metadata).await;
+    }
+
+    #[tokio::test]
+    async fn invalid_pccs_qe_date_is_a_dependency_error() {
+        let mut metadata = sample_collateral();
+        let mut qe: serde_json::Value = serde_json::from_str(&metadata.qe_identity).unwrap();
+        qe["issueDate"] = "invalid".into();
+        metadata.qe_identity = qe.to_string();
+        assert_pccs_bad_response(metadata).await;
+    }
+
+    #[tokio::test]
+    async fn pccs_failure_falls_back_to_the_next_endpoint() {
+        let (backup, server) = mock_pccs(sample_collateral()).await;
 
         let (collateral, selected) = fetch_collateral_with_fallback(
             &["http://127.0.0.1:1".into(), backup.clone()],
