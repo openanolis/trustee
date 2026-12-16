@@ -295,6 +295,12 @@ mod tests {
                 [2, 2, 3, 0],
             ),
             (
+                "uninitialized enclave",
+                with_claim("/sgx/body/attributes.flags", json!("0400000000000000")),
+                approved.clone(),
+                [2, 36, 3, 0],
+            ),
+            (
                 "debug enclave",
                 with_claim("/sgx/body/attributes.flags", json!("0700000000000000")),
                 approved.clone(),
