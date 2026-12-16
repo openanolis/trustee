@@ -145,6 +145,35 @@ validate_aael_file_measurements(events, required_paths) if {
 	}
 }
 
+##### Intel SGX
+
+executables := 3 if {
+	measurement := input.sgx.body.mr_enclave
+	regex.match("^[0-9a-f]{64}$", measurement)
+	approved := data.reference["sgx.mr_enclave"]
+	is_array(approved)
+	measurement in approved
+}
+
+# The verifier checks the quote signature and reports DCAP's TCB verdict.
+hardware := 2 if {
+	input.sgx.header.version == "0300"
+	input.sgx.header.att_key_type == "0200"
+	input.sgx.header.vendor_id == "939a7233f79c4ca9940a0db3957f0607"
+	input.sgx.tcb_verification.tcb_status_code == 0
+	input.sgx.tcb_verification.collateral_expired == false
+}
+
+configuration := 2 if {
+	# SGX ATTRIBUTES.FLAGS is little-endian and DEBUG is bit 1.
+	regex.match("^[0-9a-f][014589cd][0-9a-f]{14}$", input.sgx.body["attributes.flags"])
+}
+
+# SGX quotes do not measure the filesystem. AR4SI 0 leaves it unappraised.
+file_system := 0 if {
+	input.sgx
+}
+
 ##### TDX
 
 executables := 3 if {

@@ -76,6 +76,8 @@ The following fields always exist.
 - `sgx.body.reserved4`: Reserved.
 - `sgx.body.isv_family_id`: ISV assigned Family ID.
 - `sgx.body.report_data`: Data provided by the user.
+- `sgx.tcb_verification.tcb_status_code`: Numeric DCAP quote-verification result.
+- `sgx.tcb_verification.collateral_expired`: Whether DCAP reported expired verification collateral.
 
 ## Azure TDX Confidential VM (az-tdx-vtpm)
 

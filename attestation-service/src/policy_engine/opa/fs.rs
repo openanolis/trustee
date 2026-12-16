@@ -265,6 +265,140 @@ mod tests {
 
     #[cfg(feature = "policy-rvps")]
     #[tokio::test]
+    async fn sgx_ear_appraises_enclave_without_claiming_file_integrity() {
+        let measurement = "1".repeat(64);
+        let claims = json!({
+            "sgx": {
+                "header": {
+                    "version": "0300",
+                    "att_key_type": "0200",
+                    "vendor_id": "939a7233f79c4ca9940a0db3957f0607",
+                },
+                "body": {
+                    "mr_enclave": measurement,
+                    "attributes.flags": "0500000000000000",
+                },
+                "tcb_verification": {"tcb_status_code": 0, "collateral_expired": false},
+            }
+        });
+        let with_claim = |path: &str, value: serde_json::Value| {
+            let mut changed = claims.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            changed
+        };
+        let approved = json!([measurement]);
+        let cases = [
+            (
+                "approved enclave",
+                claims.clone(),
+                approved.clone(),
+                [2, 2, 3, 0],
+            ),
+            (
+                "debug enclave",
+                with_claim("/sgx/body/attributes.flags", json!("0700000000000000")),
+                approved.clone(),
+                [2, 36, 3, 0],
+            ),
+            (
+                "bad attributes",
+                with_claim("/sgx/body/attributes.flags", json!("05")),
+                approved.clone(),
+                [2, 36, 3, 0],
+            ),
+            (
+                "unapproved enclave",
+                claims.clone(),
+                json!(["2".repeat(64)]),
+                [2, 2, 33, 0],
+            ),
+            (
+                "missing reference",
+                claims.clone(),
+                json!(null),
+                [2, 2, 33, 0],
+            ),
+            (
+                "malformed reference",
+                claims.clone(),
+                json!(measurement),
+                [2, 2, 33, 0],
+            ),
+            (
+                "out-of-date TCB",
+                with_claim("/sgx/tcb_verification/tcb_status_code", json!(0xa002)),
+                approved.clone(),
+                [97, 2, 3, 0],
+            ),
+            (
+                "expired collateral",
+                with_claim("/sgx/tcb_verification/collateral_expired", json!(true)),
+                approved.clone(),
+                [97, 2, 3, 0],
+            ),
+            (
+                "missing TCB verdict",
+                with_claim("/sgx/tcb_verification", json!(null)),
+                approved.clone(),
+                [97, 2, 3, 0],
+            ),
+            (
+                "unexpected quote format",
+                with_claim("/sgx/header/version", json!("0400")),
+                approved,
+                [97, 2, 3, 0],
+            ),
+        ];
+        let policies = [
+            ("built-in", crate::token::ear_broker::DEFAULT_POLICY),
+            (
+                "helm",
+                include_str!("../../../../helm-chart/trustee/files/ear_default_policy_cpu.rego"),
+            ),
+            (
+                "rpm",
+                include_str!("../../../../rpm/challenge-ra-policy.rego"),
+            ),
+        ];
+        let dimensions = ["hardware", "configuration", "executables", "file_system"];
+
+        for (template, policy) in policies {
+            let dir = tempfile::tempdir().unwrap();
+            let opa = OPA::new(
+                dir.path().to_path_buf(),
+                policy,
+                "default.rego",
+                DEFAULT_ARTIFACT_SERVER_ADDRESS,
+            )
+            .unwrap();
+            for (case, claims, reference, expected) in &cases {
+                let references = if reference.is_null() {
+                    HashMap::new()
+                } else {
+                    HashMap::from([("sgx.mr_enclave".to_string(), reference.clone())])
+                };
+                let result = opa
+                    .evaluate(
+                        &claims.to_string(),
+                        "default",
+                        dimensions.map(str::to_owned).to_vec(),
+                        crate::rvps::test_resolver(references),
+                    )
+                    .await
+                    .unwrap();
+                for (dimension, value) in dimensions.into_iter().zip(expected) {
+                    assert_eq!(
+                        result.rules_result.get(dimension),
+                        Some(&json!(value)),
+                        "{template}: {case}: {dimension}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "policy-rvps")]
+    #[tokio::test]
     async fn default_ear_requires_verified_aael_and_all_required_files() {
         let dir = tempfile::tempdir().unwrap();
         let opa = OPA::new(

@@ -127,6 +127,21 @@ configuration claims remain non-affirmative because its boot log lacks replay
 against signed PCRs. A software `SYSTEM` appraisal also keeps the default
 non-affirmative trust values.
 
+### Intel SGX enclave appraisal
+
+Register approved enclave measurements as an array of lowercase hex strings
+under `sgx.mr_enclave` in RVPS. The SGX rules in the built-in EAR, Helm, and
+challenge client RPM policies match `MRENCLAVE`, check the signed enclave
+debug attribute, and require a successful DCAP TCB result with current
+collateral for the hardware claim.
+Deploy the updated policy with an AS build that supplies the SGX
+`tcb_verification` claims.
+
+SGX evidence leaves `file-system` at the AR4SI no-claim value of `0`.
+The generic KBS resource policy requires affirmative file-system evidence.
+Resources intended for enclave-only attestation need a resource policy
+that checks the relevant SGX claims for those resources.
+
 ### PAI model resources
 
 Use the [PAI appraisal policy](../../policy/pai_default.rego) for
