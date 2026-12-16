@@ -60,7 +60,7 @@ RUST_LOG=off confidential-data-hub get-resource --resource-uri kbs://my-repo/my-
 根据OPA策略引擎要求，输入有两类：`input`和`data`，在资源策略验证中，分别是如下内容：
 
 - `input`：远程证明结果令牌的Body Claims
-- `data`：一次请求的资源路径，如：`{ "resource-path": "my-repo/my-type/tag" }`
+- `data` 包含插件名和资源路径，例如 `{ "resource-path": "resource/my-repo/my-type/tag" }`
 
 ### 输出内容
 
@@ -68,11 +68,15 @@ RUST_LOG=off confidential-data-hub get-resource --resource-uri kbs://my-repo/my-
 
 ### 执行逻辑
 
-资源策略有非常灵活的可定制空间，可以根据输入`input`的远程证明结果令牌Body Claims内容对客户端进行分类，根据输入`data`的三段式资源路径对资源进行分类，在执行逻辑中编写判断是否允许某类资源向某类客户端进行下发。
+资源策略根据 `input` 中的证明结果和 `data` 中的请求路径决定是否允许客户端读取资源。
 
-[默认资源策略](../kbs/src/policy_engine/opa/default_policy.rego)要求 `cpu0` 的
-`configuration`、`executables`、`file-system`、`hardware` 四个声明均为 2 到 31 的整数。
-`SYSTEM` 软件证据会被拒绝。基础 SNP 的文件系统声明是 `0`，只需要硬件和启动度量的 SNP 资源应配置独立的策略并检查已批准的 `snp.measurement`。
+[默认资源策略](../kbs/src/policy_engine/opa/default_policy.rego)检查 `cpu0`，拒绝 `SYSTEM` 软件证据。
+
+- SGX 读取单个资源时，要求受信 AS 使用 [默认 SGX 规则](../attestation-service/docs/policy.md#intel-sgx-enclave-appraisal)核对 RVPS 的 `sgx.mr_enclave`，并将取密公钥绑定到证明。KBS 要求 `hardware=2`、`configuration=2`、`executables=3` 和明确的 `file-system=0`。该例外仅适用于 `resource/<repo>/<type>/<tag>`。
+- 其他平台要求 `configuration`、`executables`、`file-system`、`hardware` 四项均为 2 到 31 的整数。基础 SNP 的文件系统声明是 `0`，只需要硬件和启动度量的 SNP 资源应配置独立的策略并检查已批准的 `snp.measurement`。
+
+默认策略允许所有通过验证的 SGX Enclave 读取它覆盖的所有密钥。需要隔离时，在同一份策略中按资源路径限制允许的 `MRENCLAVE`。
+KBS 应设置 `insecure_key = false` 并配置受信 AS 证书。客户端 `inject-resource` 独立检查四项声明。
 
 升级已有实例时，通过管理接口更新并读回生效的 AS 和 KBS 策略。
 默认策略仅在策略文件或共享存储中的策略不存在时初始化。按旧基线摘要识别需要迁移的实例，逐份审核定制策略。

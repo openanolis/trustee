@@ -138,9 +138,16 @@ Deploy the updated policy with an AS build that supplies the SGX
 `tcb_verification` claims.
 
 SGX evidence leaves `file-system` at the AR4SI no-claim value of `0`.
-The generic KBS resource policy requires affirmative file-system evidence.
-Resources intended for enclave-only attestation need a resource policy
-that checks the relevant SGX claims for those resources.
+The [default KBS resource policy](../../kbs/src/policy_engine/opa/default_policy.rego)
+accepts this value for individual SGX secret reads with a bound TEE public key,
+`hardware=2`, `configuration=2`, and `executables=3`. KBS relies on the trusted
+AS running the above `default` policy to check RVPS membership. Configure
+`insecure_key = false` and the AS trust anchors in KBS.
+
+Every approved enclave can read every secret covered by this default policy.
+For finer access control, restrict the resource paths and enclave measurements
+in the active KBS policy. Upgrades require updating existing stored AS and KBS
+policies explicitly.
 
 ### PAI model resources
 
