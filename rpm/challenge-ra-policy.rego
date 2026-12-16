@@ -165,8 +165,8 @@ hardware := 2 if {
 }
 
 configuration := 2 if {
-	# SGX ATTRIBUTES.FLAGS is little-endian and DEBUG is bit 1.
-	regex.match("^[0-9a-f][014589cd][0-9a-f]{14}$", input.sgx.body["attributes.flags"])
+	# Little-endian ATTRIBUTES.FLAGS must have INITTED (bit 0) set and DEBUG (bit 1) clear.
+	regex.match("^[0-9a-f][159d][0-9a-f]{14}$", input.sgx.body["attributes.flags"])
 }
 
 # SGX quotes do not measure the filesystem. AR4SI 0 leaves it unappraised.

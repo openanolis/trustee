@@ -131,9 +131,9 @@ non-affirmative trust values.
 
 Register approved enclave measurements as an array of lowercase hex strings
 under `sgx.mr_enclave` in RVPS. The SGX rules in the built-in EAR, Helm, and
-challenge client RPM policies match `MRENCLAVE`, check the signed enclave
-debug attribute, and require a successful DCAP TCB result with current
-collateral for the hardware claim.
+challenge client RPM policies match `MRENCLAVE` and require `INITTED=1` and
+`DEBUG=0` in the signed enclave attributes. The hardware claim requires
+a successful DCAP TCB result with current collateral.
 Deploy the updated policy with an AS build that supplies the SGX
 `tcb_verification` claims.
 
