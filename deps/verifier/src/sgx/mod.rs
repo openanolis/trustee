@@ -49,6 +49,12 @@ struct SgxEvidence {
     quote: String,
 }
 
+#[derive(Serialize)]
+struct TcbVerificationResult {
+    tcb_status_code: u32,
+    collateral_expired: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct SgxVerifier {}
 
@@ -91,7 +97,7 @@ async fn verify_evidence(
 
     let quote_bin = base64::engine::general_purpose::STANDARD.decode(evidence.quote)?;
 
-    ecdsa_quote_verification(&quote_bin)
+    let tcb_result = ecdsa_quote_verification(&quote_bin)
         .await
         .context("Evidence's identity verification error.")?;
 
@@ -113,10 +119,12 @@ async fn verify_evidence(
         }
     }
 
-    claims::generate_parsed_claims(quote)
+    let mut parsed_claims = claims::generate_parsed_claims(quote)?;
+    parsed_claims["tcb_verification"] = serde_json::to_value(tcb_result)?;
+    Ok(parsed_claims)
 }
 
-async fn ecdsa_quote_verification(quote: &[u8]) -> Result<()> {
+async fn ecdsa_quote_verification(quote: &[u8]) -> Result<TcbVerificationResult> {
     let mut supp_data: sgx_ql_qv_supplemental_t = Default::default();
     let mut supp_data_desc = tee_supp_data_descriptor_t {
         major_version: 0,
@@ -227,7 +235,10 @@ async fn ecdsa_quote_verification(quote: &[u8]) -> Result<()> {
         }
     }
 
-    Ok(())
+    Ok(TcbVerificationResult {
+        tcb_status_code: quote_verification_result as u32,
+        collateral_expired: collateral_expiration_status != 0,
+    })
 }
 
 #[cfg(test)]
