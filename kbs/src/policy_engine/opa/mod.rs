@@ -221,6 +221,7 @@ mod tests {
     #[case::upper_bound(Some(json!(31)), None, true)]
     #[case::missing(None, None, false)]
     #[case::no_claim(Some(json!(0)), Some(json!({"snp": {}})), false)]
+    #[case::tdx_no_files(Some(json!(0)), Some(json!({"tdx": {}})), false)]
     #[case::unknown(Some(json!(1)), None, false)]
     #[case::warning(Some(json!(32)), None, false)]
     #[case::contraindicated(Some(json!(97)), None, false)]
@@ -255,9 +256,98 @@ mod tests {
         let policy = include_str!("default_policy.rego").to_owned();
 
         assert_eq!(
-            evaluate_policy(policy, "test/key/example", &input).unwrap(),
+            evaluate_policy(policy, "resource/test/key/example", &input).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn default_policy_accepts_sgx_no_claim_only_for_appraised_enclave_reads() {
+        let cpu = json!({
+            "ear.appraisal-policy-id": "default",
+            "ear.status": "affirming",
+            "ear.trustworthiness-vector": {
+                "hardware": 2, "configuration": 2, "executables": 3, "file-system": 0
+            },
+            "ear.veraison.annotated-evidence": {
+                "runtime_data_claims": {
+                    "nonce": "challenge",
+                    "tee-pubkey": {"kty": "RSA", "alg": "RSA-OAEP-256", "n": "test", "e": "AQAB"},
+                    "additional-evidence": {}
+                },
+                "sgx": {
+                    "header": {
+                        "version": "0300",
+                        "att_key_type": "0200",
+                        "vendor_id": "939a7233f79c4ca9940a0db3957f0607"
+                    },
+                    "body": {
+                        "attributes.flags": "0500000000000000",
+                        "mr_enclave": "1".repeat(64)
+                    },
+                    "tcb_verification": {"tcb_status_code": 0, "collateral_expired": false}
+                }
+            }
+        });
+        let allowed = |path: &str, cpu: &serde_json::Value| {
+            let input = json!({"submods": {"cpu0": cpu}}).to_string();
+            evaluate_policy(include_str!("default_policy.rego").to_owned(), path, &input).unwrap()
+        };
+        let path = "resource/test/key/example";
+        assert!(allowed(path, &cpu));
+        assert!(!allowed("resource/resources", &cpu));
+        assert!(!allowed("other/test/key/example", &cpu));
+
+        for (field, value) in [
+            ("/ear.appraisal-policy-id", json!("other")),
+            ("/ear.status", json!("warning")),
+            ("/ear.trustworthiness-vector/hardware", json!(97)),
+            ("/ear.trustworthiness-vector/configuration", json!(36)),
+            ("/ear.trustworthiness-vector/executables", json!(33)),
+            ("/ear.trustworthiness-vector/file-system", json!(35)),
+            ("/ear.trustworthiness-vector/file-system", json!(2)),
+            ("/ear.trustworthiness-vector/file-system", json!("0")),
+            (
+                "/ear.veraison.annotated-evidence/runtime_data_claims/tee-pubkey",
+                json!(null),
+            ),
+            (
+                "/ear.veraison.annotated-evidence/sgx/body/mr_enclave",
+                json!(""),
+            ),
+            (
+                "/ear.veraison.annotated-evidence/sgx/body/attributes.flags",
+                json!("0400000000000000"),
+            ),
+            (
+                "/ear.veraison.annotated-evidence/sgx/body/attributes.flags",
+                json!("0700000000000000"),
+            ),
+            (
+                "/ear.veraison.annotated-evidence/sgx/tcb_verification/tcb_status_code",
+                json!(0xa002),
+            ),
+            (
+                "/ear.veraison.annotated-evidence/sgx/tcb_verification/collateral_expired",
+                json!(true),
+            ),
+        ] {
+            let mut changed = cpu.clone();
+            *changed.pointer_mut(field).unwrap() = value.clone();
+            assert!(!allowed(path, &changed), "{field} = {value}");
+        }
+
+        for platform in ["system", "tdx", "snp"] {
+            let mut mixed = cpu.clone();
+            mixed["ear.veraison.annotated-evidence"][platform] = json!({});
+            assert!(!allowed(path, &mixed), "{platform}");
+        }
+        let mut legacy = cpu;
+        legacy["ear.veraison.annotated-evidence"]["sgx"]
+            .as_object_mut()
+            .unwrap()
+            .remove("tcb_verification");
+        assert!(!allowed(path, &legacy));
     }
 
     async fn set_policy_from_file(opa: &mut Opa, path: &str) -> Result<(), KbsPolicyEngineError> {

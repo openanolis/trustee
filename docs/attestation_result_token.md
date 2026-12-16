@@ -50,11 +50,9 @@
 
 ### `submods.cpu0.ear.status`
 
-远程证明结果的整体评估情况，有如下三种值：
-
-  - `valid`：表示验证目标可信。当且仅当信任向量中每个维度都为可信时才会出现
-  - `warning`：表示验证目标大体可信，但有部分警告。只要信任向量中有一个维度是警告值，就会出现
-  - `contraindicated`：表示验证目标不可信。只要信任向量中有一个维度是该值，就会出现
+整体评估结果按 `none`、`affirming`、`warning`、`contraindicated` 的顺序取各维度中的最高等级。
+例如，SGX 的 `file-system=0` 表示未对文件系统作出声明，其他三项均为肯定值时，整体结果为 `affirming`。
+KBS 还会根据[资源策略](resources.md#资源策略)检查具体声明。
 
 ### `submods.cpu0.ear.trustworthiness-vector`
 
@@ -65,10 +63,12 @@
   - `configuration`：表明系统配置的可信情况，例如：kernel cmdline等
   - `file-system`：表明文件系统的可信情况，例如：AAEL中记录的自定义文件度量值等
 
-信任向量的值用 IETF RATS 式标准中的 AR4SI draft 来表示评估结果：
-    - 0~32：可信，对应 `valid`
-    - 33~96：警告，对应 `warning`
-    - 97~127：禁用，对应 `contraindicated`
+默认策略使用的非负 AR4SI 声明值对应以下等级。
+
+- `0–1` 对应 `none`
+- `2–31` 对应 `affirming`
+- `32–95` 对应 `warning`
+- `96–127` 对应 `contraindicated`
 
 ### `submods.cpu0.ear.appraisal-policy-id`
 
