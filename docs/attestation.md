@@ -171,24 +171,22 @@ input.hygontpm.EK_cert_issuer.OU in data.reference["hygontpm.ek_cert_issuer_ou"]
 - "file_system"：描述文件系统的可信度，例如`rootfs`、自定义度量文件等
 - "hardware"：描述硬件的可信度，例如TDX、TPM、CSV硬件属性等
 
-信任向量的值用IETF RATS式标准中的AR4SI draft来表示评估结果：
+### 默认 EAR 策略
 
-- 0~32：可信，对应 `valid`
-- 33~96：警告，对应 `warning`
--  97~127：禁用，对应 `contraindicated`
+每个维度单独评估。缺少证据或参考值不匹配时保留该维度的默认值。`0` 表示未作声明，KBS 根据资源策略决定是否允许取密。
 
-### 执行逻辑
+| 维度 | 默认值 | 肯定值 | 评估内容示例 |
+| --- | --- | --- | --- |
+| `hardware` | 97 | 2 | 平台身份与硬件属性 |
+| `configuration` | 36 | 2 | 安全策略位、内核命令行 |
+| `executables` | 33 | 3 | 启动度量、应用度量 |
+| `file_system` | 35 | 2 | 经验证的文件度量 |
 
-首先，将四个维度信任向量初始值设置为 97~127（禁用），然后分成四个模块来分别判定其可信程度，判定方法如下：
+**海光 CSV** 需要在 RVPS 的 [`csv.profiles`](../attestation-service/docs/policy.md#hygon-csv-enrollment) 中登记批准的设备和虚机组合。序列号由客户端上报，必须同时核对验签后的 CEK 证书正文指纹、`vm_id` 和 `vm_version`。配置还要匹配同一条记录中的 `user_pubkey_digest` 和完整策略位，并且强制 `nodbg=1` 和 `noks=1`。请先升级验证器、登记参考值，再更新存量策略。
 
-- 若`kernel cmdline`度量值等于参考值，则将`configuration`设置为0~32（可信）
-- 若`shim`、`grub`、`kernel`、`initrd`的度量值等于参考值，则将`executables`设置为0~32（可信）
-- 若AAEL中记录的文件度量值等于参考值，则将`file_system`设置为0~32（可信）
-- 若关注的硬件特定字段的值（例如安全版本号，闭源固件度量值等）等于参考值，则将`hardware`设置为0~32（可信）
+**文件度量** 适用于 TDX、TPM、海光 TPM 和 CSV。要求 `aael.<platform>.required_files` 非空，`verified_aael` 包含清单中的所有路径，且每条 `file` 事件的摘要均匹配 `measurement.file.<path>` 中的批准值。海光 TPM 的启动和配置维度仍保留默认值。
 
-对于 `Hygon TPM`，默认策略中的启动链比对沿用通用 `measurement.*` 键空间，但通常使用 `SM-3` 作为算法后缀，例如 `measurement.kernel.SM-3`。
-
-如果不关注其中某个维度，例如没有关注的硬件特定字段值（因为Trustee在远程证明策略验证之前已经对硬件证据进行了一轮默认签名和证书验证），也可以直接将某个维度默认设置成0~32（可信）或33~96（警告）
+TDX 和海光 TPM 的默认文件检查采用上述文件清单，替代原来的 `validate_cryptpilot_fde` 示例。清单只验证指定文件，不覆盖整个根文件系统。需要校验 Cryptpilot 根哈希的部署还应在策略中检查经验证的 `cryptpilot.alibabacloud.com` 域 `fde_rootfs_hash` 事件和批准的根哈希。
 
 ### 举例
 
@@ -205,32 +203,22 @@ default configuration := 36
 default file_system := 35
 
 executables := 3 if {
-	# Check the kernel, initrd, shim and grub measurements for any supported algorithm
 	validate_boot_measurements_uefi_event_log(input.tdx.uefi_event_logs)
 }
 
 hardware := 2 if {
-	# Check the quote is a TDX quote signed by Intel SGX Quoting Enclave
 	input.tdx.quote.header.tee_type == "81000000"
 	input.tdx.quote.header.vendor_id == "939a7233f79c4ca9940a0db3957f0607"
-
-	# Check TDX Module version and its hash. Also check OVMF code hash.
-	input.tdx.quote.body.mr_seam in data.reference["tdx.mr_seam"]
-	input.tdx.quote.body.tcb_svn in data.reference["tdx.tcb_svn"]
-	input.tdx.quote.body.mr_td in data.reference["tdx.mr_td"]
 }
 
 configuration := 2 if {
-	# Check the TD has the expected attributes (e.g., debug not enabled) and features.
-	input.tdx.td_attributes.debug == false
-	input.tdx.quote.body.xfam in data.reference["tdx.xfam"]
-
-	# Check kernel command line parameters have the expected value for any supported algorithm
-	validate_kernel_cmdline(input.tdx.ccel, input.tdx.ccel.kernel_cmdline)
+	# TDATTRIBUTES is little-endian and DEBUG is bit 0.
+	regex.match("^[0-9a-f][02468ace][0-9a-f]{14}$", input.tdx.quote.body.td_attributes)
+	input.tdx.quote.body.xfam in query_reference_value("tdx.xfam")
+	validate_kernel_cmdline_uefi(input.tdx.uefi_event_logs)
 }
 
 file_system := 2 if {
-	# Check measured files - iterate through all file measurements
-	validate_aael_file_measurements(input.tdx.uefi_event_logs)
+	validate_aael_file_measurements(input.tdx.verified_aael, query_reference_value("aael.tdx.required_files"))
 }
 ```
