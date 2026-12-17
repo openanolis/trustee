@@ -15,12 +15,13 @@ extern crate serde;
 use self::serde::{Deserialize, Serialize};
 use super::*;
 use async_trait::async_trait;
-use codicon::Decoder;
+use codicon::{Decoder, Encoder};
 use csv_rs::{
     api::guest::{AttestationReport, AttestationReportWrapper},
     certs::{ca, csv, Verifiable},
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const DEFAULT_CSV_CERT_DIR: &str = "/opt/hygon/csv";
 
@@ -133,6 +134,12 @@ impl Verifier for CsvVerifier {
 
         verify_report_signature(&report, hsk, cek, pek)?;
 
+        // The evidence serial is a lookup hint. Pin the signed CEK body as
+        // well, including when the guest supplies the certificate chain.
+        let mut cek_body = Vec::new();
+        cek.encode(&mut cek_body, csv_rs::Body)?;
+        let cek_body_sha256 = hex::encode(Sha256::digest(cek_body));
+
         if let ReportData::Value(expected_report_data) = expected_report_data {
             debug!("Check the binding of REPORT_DATA.");
             let expected_report_data =
@@ -175,7 +182,8 @@ impl Verifier for CsvVerifier {
                     "sig_usage": hex::encode(report.tee_info().sig_usage().to_le_bytes()),
                     "sig_algo": hex::encode(report.tee_info().sig_algo().to_le_bytes()),
                     "anonce": hex::encode(anonce.to_le_bytes()),
-                    "serial_number": String::from_utf8(serial_number)?.trim_end_matches('\0'),
+                    "serial_number": chip_id,
+                    "cek_body_sha256": cek_body_sha256,
                 });
                 Ok((claims, "cpu".to_string()))
             }
@@ -214,7 +222,8 @@ impl Verifier for CsvVerifier {
                     "rtmr3": hex::encode(attestation_report_v2.tee_info.rtmr3),
                     "rtmr4": hex::encode(attestation_report_v2.tee_info.rtmr4),
                     "reserved1": hex::encode(attestation_report_v2.tee_info.reserved1),
-                    "serial_number": String::from_utf8(serial_number)?.trim_end_matches('\0'),
+                    "serial_number": chip_id,
+                    "cek_body_sha256": cek_body_sha256,
                 });
                 if let Some(el) = cc_eventlog {
                     let ccel_data = base64::engine::general_purpose::STANDARD.decode(el)?;
@@ -331,7 +340,7 @@ mod tests {
         let csv_evidence = serde_json::from_slice(&csv_evidence).unwrap();
         let csv_verifier = CsvVerifier::default();
 
-        csv_verifier
+        let (claims, _) = csv_verifier
             .evaluate(
                 csv_evidence,
                 &ReportData::NotProvided,
@@ -339,5 +348,7 @@ mod tests {
             )
             .await
             .expect("CSV Verifier should evaluate successfully");
+        let fingerprint = claims["cek_body_sha256"].as_str().unwrap();
+        assert_eq!(hex::decode(fingerprint).unwrap().len(), 32);
     }
 }

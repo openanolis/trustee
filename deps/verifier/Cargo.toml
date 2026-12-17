@@ -67,7 +67,7 @@ snp-verifier = ["__snp", "openssl"]
 # signatures. No native crypto library; usable in wasm32-unknown-unknown.
 snp-rustcrypto = ["__snp", "dep:p384", "dep:rsa", "dep:x509-cert", "dep:pem"]
 __snp = ["asn1-rs", "sev", "sev-modern", "x509-parser", "reqwest"]
-csv-verifier = ["codicon", "csv-rs", "openssl", "tokio/fs"]
+csv-verifier = ["codicon", "csv-rs", "openssl", "reqwest", "tokio/fs"]
 hygon-dcu-verifier = ["csv-rs"]
 # cca-verifier = ["ear", "jsonwebtoken", "veraison-apiclient", "ccatoken"]
 se-verifier = ["openssl", "pv", "serde_with", "tokio/sync"]
