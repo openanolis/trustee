@@ -264,6 +264,150 @@ mod tests {
     }
 
     #[cfg(feature = "policy-rvps")]
+    const EAR_POLICIES: [(&str, &str); 3] = [
+        ("built-in", crate::token::ear_broker::DEFAULT_POLICY),
+        (
+            "helm",
+            include_str!("../../../../helm-chart/trustee/files/ear_default_policy_cpu.rego"),
+        ),
+        (
+            "rpm",
+            include_str!("../../../../rpm/challenge-ra-policy.rego"),
+        ),
+    ];
+
+    #[cfg(feature = "policy-rvps")]
+    #[tokio::test]
+    async fn csv_ear_requires_one_enrolled_identity_and_configuration() {
+        use crate::rvps::builtin::BuiltinRvps;
+        use reference_value_provider_service::{storage::ReferenceValueStorageConfig, Config};
+
+        let profile = json!({
+            "vm_id": "01".repeat(16), "vm_version": "02".repeat(16),
+            "serial_number": "device-a", "cek_body_sha256": "03".repeat(32),
+            "user_pubkey_digest": "04".repeat(32),
+            "policy": {
+                "nodbg": 1, "noks": 1, "es": 1, "nosend": 1, "domain": 0, "csv": 1,
+                "csv3": 1, "asid_reuse": 0, "hsk_version": 1, "cek_version": 2,
+                "api_major": 1, "api_minor": 4
+            }
+        });
+        let mut csv = profile.clone();
+        csv["version"] = json!("2");
+        csv["uefi_event_logs"] = json!([{
+            "type_name": "EV_IPL", "details": {"string": "kernel_cmdline"},
+            "digests": [{"alg": "SM-3", "digest": "cmdline"}]
+        }]);
+        csv["verified_aael"] = json!([{
+            "details": {"data": {"domain": "file", "operation": "/etc/test", "content": "digest"}}
+        }]);
+        let approved = json!([profile]);
+        let mut cases = vec![
+            ("approved", csv.clone(), approved.clone(), [2, 2]),
+            ("missing", csv.clone(), json!(null), [97, 36]),
+            ("empty", csv.clone(), json!([]), [97, 36]),
+            ("wrong type", csv.clone(), profile.clone(), [97, 36]),
+        ];
+        let mut v1 = profile.clone();
+        v1["version"] = json!("1");
+        cases.push(("v1 without logs", v1, approved.clone(), [2, 36]));
+        for (field, value) in [
+            ("version", json!("3")),
+            ("vm_id", json!("05".repeat(16))),
+            ("vm_version", json!("06".repeat(16))),
+            ("serial_number", json!("device-b")),
+            ("cek_body_sha256", json!("07".repeat(32))),
+            ("cek_body_sha256", json!(null)),
+        ] {
+            let mut changed = csv.clone();
+            changed[field] = value;
+            cases.push((field, changed, approved.clone(), [97, 36]));
+        }
+        let mut other = profile.clone();
+        other["serial_number"] = json!("device-b");
+        other["user_pubkey_digest"] = json!("08".repeat(32));
+        let mut mixed = csv.clone();
+        mixed["user_pubkey_digest"] = other["user_pubkey_digest"].clone();
+        cases.push(("mixed profiles", mixed, json!([profile, other]), [2, 36]));
+        for (field, value) in profile["policy"].as_object().unwrap() {
+            let mut changed = csv.clone();
+            changed["policy"][field] = json!(value.as_u64().unwrap() ^ 1);
+            let mut references = approved.clone();
+            // A reference must never override either mandatory restriction.
+            if matches!(field.as_str(), "nodbg" | "noks") {
+                references[0]["policy"][field] = json!(0);
+            }
+            cases.push((field, changed, references, [2, 36]));
+        }
+        for (field, value) in [
+            ("es", None),
+            ("domain", Some(json!("0"))),
+            ("cek_version", Some(json!(16))),
+            ("api_minor", Some(json!(256))),
+        ] {
+            let mut changed = csv.clone();
+            if let Some(value) = value {
+                changed["policy"][field] = value;
+            } else {
+                changed["policy"].as_object_mut().unwrap().remove(field);
+            }
+            let mut invalid = profile.clone();
+            invalid["policy"] = changed["policy"].clone();
+            cases.push((field, changed, json!([invalid]), [2, 36]));
+        }
+
+        let dimensions = ["hardware", "configuration"];
+        for (template, policy) in EAR_POLICIES {
+            let dir = tempfile::tempdir().unwrap();
+            let opa = OPA::new(
+                dir.path().to_path_buf(),
+                policy,
+                "default.rego",
+                DEFAULT_ARTIFACT_SERVER_ADDRESS,
+            )
+            .unwrap();
+            for (case, csv, profiles, expected) in &cases {
+                let claims = json!({"csv": csv});
+                let mut references = json!({
+                    "measurement.kernel_cmdline.SM-3": ["cmdline"],
+                    "aael.csv.required_etc_files": ["/etc/test"],
+                    "measurement.file./etc/test": ["digest"]
+                });
+                if !profiles.is_null() {
+                    references["csv.profiles"] = profiles.clone();
+                }
+                // Exercise both keyed and bulk lookups with structured RVPS records.
+                let rvps = BuiltinRvps::new(Config {
+                    storage: ReferenceValueStorageConfig::InMemory(Default::default()),
+                    ..Default::default()
+                })
+                .unwrap();
+                let message = json!({
+                    "type": "sample",
+                    "payload": base64::engine::general_purpose::STANDARD.encode(references.to_string())
+                });
+                rvps.verify_and_extract(&message.to_string()).await.unwrap();
+                let result = opa
+                    .evaluate(
+                        &claims.to_string(),
+                        "default",
+                        dimensions.map(str::to_owned).to_vec(),
+                        Arc::new(ReferenceValueResolver::new(Arc::new(rvps))),
+                    )
+                    .await
+                    .unwrap();
+                for (dimension, value) in dimensions.into_iter().zip(expected) {
+                    assert_eq!(
+                        result.rules_result.get(dimension),
+                        Some(&json!(value)),
+                        "{template}: {case}: {dimension}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "policy-rvps")]
     #[tokio::test]
     async fn sgx_ear_appraises_enclave_without_claiming_file_integrity() {
         let measurement = "1".repeat(64);
@@ -355,20 +499,9 @@ mod tests {
                 [97, 2, 3, 0],
             ),
         ];
-        let policies = [
-            ("built-in", crate::token::ear_broker::DEFAULT_POLICY),
-            (
-                "helm",
-                include_str!("../../../../helm-chart/trustee/files/ear_default_policy_cpu.rego"),
-            ),
-            (
-                "rpm",
-                include_str!("../../../../rpm/challenge-ra-policy.rego"),
-            ),
-        ];
         let dimensions = ["hardware", "configuration", "executables", "file_system"];
 
-        for (template, policy) in policies {
+        for (template, policy) in EAR_POLICIES {
             let dir = tempfile::tempdir().unwrap();
             let opa = OPA::new(
                 dir.path().to_path_buf(),

@@ -221,14 +221,49 @@ executables := 3 if {
 	validate_aael_file_measurements(input.csv.verified_aael, data.reference["aael.csv.required_bin_files"])
 }
 
-# The verifier authenticates the platform's certificate chain and report.
-hardware := 2 if {
+# The serial comes from the guest. Match it and the verified CEK fingerprint
+# against the same enrolled VM, even when the guest supplies the certificates.
+csv_identity_profiles contains profile if {
 	input.csv.version in ["1", "2"]
+	is_string(input.csv.vm_id)
+	is_string(input.csv.vm_version)
+	is_string(input.csv.cek_body_sha256)
+	is_string(input.csv.serial_number)
+	regex.match("^[0-9a-f]{32}$", input.csv.vm_id)
+	regex.match("^[0-9a-f]{32}$", input.csv.vm_version)
+	regex.match("^[0-9a-f]{64}$", input.csv.cek_body_sha256)
+	trim_space(input.csv.serial_number) != ""
+	profiles := data.reference["csv.profiles"]
+	is_array(profiles)
+	some profile in profiles
+	profile.vm_id == input.csv.vm_id
+	profile.vm_version == input.csv.vm_version
+	profile.serial_number == input.csv.serial_number
+	profile.cek_body_sha256 == input.csv.cek_body_sha256
+}
+
+hardware := 2 if {
+	count(csv_identity_profiles) > 0
 }
 
 configuration := 2 if {
 	input.csv.policy.nodbg == 1
 	input.csv.policy.noks == 1
+	some profile in csv_identity_profiles
+	is_string(input.csv.user_pubkey_digest)
+	regex.match("^[0-9a-f]{64}$", input.csv.user_pubkey_digest)
+	input.csv.user_pubkey_digest == profile.user_pubkey_digest
+	input.csv.policy == profile.policy
+	input.csv.policy.es in [0, 1]
+	input.csv.policy.nosend in [0, 1]
+	input.csv.policy.domain in [0, 1]
+	input.csv.policy.csv in [0, 1]
+	input.csv.policy.csv3 in [0, 1]
+	input.csv.policy.asid_reuse in [0, 1]
+	input.csv.policy.hsk_version in numbers.range(0, 15)
+	input.csv.policy.cek_version in numbers.range(0, 15)
+	input.csv.policy.api_major in numbers.range(0, 255)
+	input.csv.policy.api_minor in numbers.range(0, 255)
 	validate_aael_file_measurements(input.csv.verified_aael, data.reference["aael.csv.required_etc_files"])
 }
 
