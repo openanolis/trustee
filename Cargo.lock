@@ -1943,7 +1943,7 @@ dependencies = [
 [[package]]
 name = "dcap-qvl"
 version = "0.7.1"
-source = "git+https://github.com/inclavare-containers/dcap-qvl?rev=d0e224107ca0d8dfd56e5d204e0ed7f3d2b2ae81#d0e224107ca0d8dfd56e5d204e0ed7f3d2b2ae81"
+source = "git+https://github.com/inclavare-containers/dcap-qvl?rev=b7c1d3b8cb9479ae3c82d58da3924ea1b1065680#b7c1d3b8cb9479ae3c82d58da3924ea1b1065680"
 dependencies = [
  "anyhow",
  "asn1_der",
