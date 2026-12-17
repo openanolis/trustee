@@ -9,6 +9,9 @@ on:
       - 'attestation-service/**'
       - 'rvps/**'
       - 'deps/**'
+      - 'helm-chart/trustee/files/ear_default_policy_cpu.rego'
+      - 'rpm/challenge-ra-policy.rego'
+      - '.github/scripts/*ear_policy.py'
       - '.github/workflows/rust-check.yml'
       - 'Cargo.toml'
   pull_request:
@@ -17,6 +20,9 @@ on:
       - 'attestation-service/**'
       - 'rvps/**'
       - 'deps/**'
+      - 'helm-chart/trustee/files/ear_default_policy_cpu.rego'
+      - 'rpm/challenge-ra-policy.rego'
+      - '.github/scripts/*ear_policy.py'
       - '.github/workflows/rust-check.yml'
       - 'Cargo.toml'
   create:
@@ -143,6 +149,14 @@ jobs:
             opa check --capabilities "$capabilities_file" "$file"
           done
 
+      - name: Check EAR policies for fail-open patterns
+        run: |
+          python3 -B .github/scripts/test_check_ear_policy.py
+          python3 -B .github/scripts/check_ear_policy.py --allow-snp-verifier-only \
+            attestation-service/src/token/ear_default_policy_cpu.rego
+          python3 -B .github/scripts/check_ear_policy.py \
+            helm-chart/trustee/files/ear_default_policy_cpu.rego rpm/challenge-ra-policy.rego
+
       - name: Install protoc
         run: |
           sudo apt-get update && sudo apt-get install -y protobuf-compiler libprotobuf-dev
@@ -183,6 +197,8 @@ jobs:
           sudo -E PATH="$PATH" -s cargo test -p attestation-service --lib --no-default-features --features policy-artifact-server
           # RegoVM backend: runs the suspendable host-await path.
           sudo -E PATH="$PATH" -s cargo test -p attestation-service --lib --no-default-features --features policy-artifact-server,policy-rvps,regorus-regovm
+          # The shipped EAR template tests use the filesystem policy loader.
+          sudo -E PATH="$PATH" -s cargo test -p attestation-service --lib --no-default-features --features fs,policy-rvps,regorus-regovm policy_engine::opa::fs::tests
 
       - name: Run pure-Rust TDX verifier tests
         run: |
