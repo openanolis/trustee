@@ -108,16 +108,29 @@ See the [default policy](../src/token/ear_default_policy_cpu.rego) for an exampl
 
 The built-in KBS attestation flow selects the policy ID `default`.
 
-### Reference values for file and model measurements
+### File measurement reference values
 
-The default EAR policy uses verifier-authenticated AAEL events for file integrity.
-Register a non-empty array of required paths under `aael.<platform>.required_files`
-for `tdx`, `tpm`, `hygontpm`, or `csv`.
-Register the approved digests for each path under `measurement.file.<path>`.
-Required paths and reference digests should come from the approved image or deployment baseline.
+The default EAR policy reads events in the `file` domain from
+`<platform>.verified_aael`. The event operation identifies the path, and the
+content contains the digest. For `tdx`, `tpm`, `hygontpm`, and `csv`, register a
+non-empty list of paths under `aael.<platform>.required_files` and approved
+digests under `measurement.file.<path>`. Use values from the approved image or
+deployment baseline. The policy sets `file_system` to `2` when every required
+path has a measurement and every recorded file digest is approved. The default
+value is `35`.
 
-The separate challenge client RPM policy also requires
+For TDX, TPM, and CSV, the separate challenge client RPM policy also requires
 `aael.<platform>.required_bin_files` and `aael.<platform>.required_etc_files`.
+
+For TDX and Hygon TPM, verified file events replace the old
+`validate_cryptpilot_fde` example in the default filesystem appraisal.
+The legacy Cryptpilot FDE rule looked for the `fde_rootfs_hash` operation in the
+`cryptpilot.alibabacloud.com` domain and read the RVPS key
+`AA.eventlog.cryptpilot.alibabacloud.com.fde_rootfs_hash`. The default file rule
+only consumes the `file` domain. To appraise an FDE root hash, use a policy that
+requires the Cryptpilot event in `verified_aael` and compares its content with
+an approved root hash. The [Cryptpilot reference-value guide](../../docs/reference.md)
+covers boot measurements for the approved image.
 
 For TPM, the default hardware claim requires an authenticated Keylime Registrar
 binding. Set `KEYLIME_REGISTRAR_URL` to an HTTPS URL matching the Registrar
@@ -126,6 +139,70 @@ Restart the verifier after changing either setting. Hygon TPM boot and
 configuration claims remain non-affirmative because its boot log lacks replay
 against signed PCRs. A software `SYSTEM` appraisal also keeps the default
 non-affirmative trust values.
+
+### Hygon CSV enrollment
+
+The built-in EAR, Helm and challenge client RPM policies require the RVPS
+key `csv.profiles` to contain an array of approved records. Each record ties
+one VM and device to one guest policy. For example, the following sample
+provenance uses illustrative values only.
+
+```json
+{
+  "csv.profiles": [
+    {
+      "vm_id": "01010101010101010101010101010101",
+      "vm_version": "02020202020202020202020202020202",
+      "serial_number": "device-a",
+      "cek_body_sha256": "0303030303030303030303030303030303030303030303030303030303030303",
+      "user_pubkey_digest": "0404040404040404040404040404040404040404040404040404040404040404",
+      "policy": {
+        "nodbg": 1, "noks": 1, "es": 1, "nosend": 1, "domain": 0,
+        "csv": 1, "csv3": 1, "asid_reuse": 0, "hsk_version": 1,
+        "cek_version": 2, "api_major": 1, "api_minor": 4
+      }
+    }
+  ]
+}
+```
+
+Use the approved VM launch parameters and a trusted inventory of device
+serials and chip endorsement keys (CEKs). The guest supplies the serial.
+Enroll its expected fingerprint independently, using SHA-256 over the
+signed body of the corresponding CEK certificate (`csv_rs::Body`, excluding
+the signatures). The verifier emits this fingerprint after checking the chain
+and report, including for guest-supplied certificates. Use lowercase hex for
+the two 16-byte VM fields and both 32-byte digests. Preserve leading zeros.
+An all-zero VM ID cannot distinguish guests on the same device.
+
+For the current 2,916-byte Hygon `hsk_cek.cert` format, the 832-byte HSK
+is followed by the 1,044-byte CEK body and its signature slots. Given a
+trusted copy of this bundle for the enrolled serial, compute `cek_body_sha256`
+as follows.
+
+```python
+from hashlib import sha256
+from pathlib import Path
+
+bundle = Path("hsk_cek.cert").read_bytes()
+if len(bundle) != 2916:
+    raise ValueError("Unexpected HSK/CEK bundle format")
+print(sha256(bundle[832:1876]).hexdigest())
+```
+
+The report version must be `"1"` or `"2"`. The VM ID, VM version, serial and
+CEK fingerprint must match one record for `hardware=2`. For `configuration=2`,
+the same record must also match the user public key digest and the entire
+numeric guest policy. Both `nodbg` and `noks` must be `1` even if the reference
+says otherwise. Existing command-line or RPM file checks still apply.
+Launch, boot and file measurements retain their separate reference values.
+
+Upgrade the verifier and register profiles before activating the new policy.
+Explicitly update any persisted copy of `default`. A missing fingerprint or
+missing enrollment leaves `hardware=97` and `configuration=36`, which blocks
+default KBS secret release. Each registration replaces the whole `csv.profiles`
+array. During rotation submit the complete list with both old and new CEKs,
+then remove retired entries after the rollout.
 
 ### Intel SGX enclave appraisal
 
