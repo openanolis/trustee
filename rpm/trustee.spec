@@ -5,7 +5,7 @@
 %bcond_with check
 
 Name:           trustee
-Version:        1.11.0
+Version:        1.11.1
 Release:	    %{alinux_release}%{?dist}
 Summary:        Daemon services for attestation and secret distribution
 Group:          Applications/System
@@ -224,6 +224,13 @@ fi
 /var/lib/attestation/token/ear/policies/opa/default.rego
 
 %changelog
+* Thu Dec 17 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.1-1
+- Verifier: expose SGX DCAP TCB status and collateral expiry in evidence claims
+- Policy: appraise initialized, non-debug SGX enclaves against RVPS MRENCLAVE
+  values in the built-in, Helm and challenge client policies
+- KBS: allow individual secret reads for appraised SGX enclaves with a bound
+  TEE public key and no file-system claim under the default resource policy
+
 * Tue Dec 15 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.0-1
 - Verifier: verify TDX-bound NVIDIA GPU evidence with local RIM or opt-in NRAS
 - Policy: authenticate AAEL measurements, bind TPM appraisal to registered
