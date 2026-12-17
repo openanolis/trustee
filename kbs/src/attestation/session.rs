@@ -4,11 +4,13 @@
 
 use actix_web::cookie::{
     time::{Duration, OffsetDateTime},
-    Cookie,
+    Cookie, SameSite,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use kbs_types::{Challenge, Request};
-use key_value_storage::{PutCondition, PutOptions, PutOutcome, Storage};
+use key_value_storage::{
+    DeleteOptions, DeleteOutcome, PutCondition, PutOptions, PutOutcome, Storage,
+};
 use log::warn;
 use serde::{Deserialize, Serialize};
 use std::time::Duration as StdDuration;
@@ -20,6 +22,8 @@ pub(crate) static KBS_SESSION_ID: &str = "kbs-session-id";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) enum SessionStatus {
     Authed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workload: Option<String>,
         request: Request,
         challenge: Challenge,
         id: String,
@@ -27,6 +31,8 @@ pub(crate) enum SessionStatus {
     },
 
     Attested {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workload: Option<String>,
         token: String,
         id: String,
         timeout: OffsetDateTime,
@@ -34,7 +40,7 @@ pub(crate) enum SessionStatus {
 }
 
 macro_rules! impl_member {
-    ($attr: ident, $typ: ident) => {
+    ($attr: ident, $typ: ty) => {
         pub fn $attr(&self) -> &$typ {
             match self {
                 SessionStatus::Authed { $attr, .. } => $attr,
@@ -53,12 +59,24 @@ macro_rules! impl_member {
 }
 
 impl SessionStatus {
-    pub fn auth(request: Request, timeout: i64, challenge: Challenge) -> Self {
+    pub fn auth(
+        request: Request,
+        timeout: i64,
+        challenge: Challenge,
+        workload: Option<String>,
+    ) -> Self {
         let id = Uuid::new_v4().as_simple().to_string();
 
+        // The workload challenge and its single read share one deadline.
+        let timeout = if workload.is_some() {
+            timeout.min(1)
+        } else {
+            timeout
+        };
         let timeout = OffsetDateTime::now_utc() + Duration::minutes(timeout);
 
         Self::Authed {
+            workload,
             request,
             challenge,
             id,
@@ -67,22 +85,22 @@ impl SessionStatus {
     }
 
     pub fn cookie<'a>(&self) -> Cookie<'a> {
-        match self {
-            SessionStatus::Authed { id, timeout, .. } => Cookie::build(KBS_SESSION_ID, id.clone())
-                .expires(*timeout)
-                .finish(),
-            SessionStatus::Attested { id, timeout, .. } => {
-                Cookie::build(KBS_SESSION_ID, id.clone())
-                    .expires(*timeout)
-                    .finish()
-            }
+        let mut cookie =
+            Cookie::build(KBS_SESSION_ID, self.id().to_owned()).expires(*self.timeout());
+        if self.workload().is_some() {
+            cookie = cookie
+                .secure(true)
+                .http_only(true)
+                .same_site(SameSite::Strict);
         }
+        cookie.finish()
     }
 
     impl_member!(request, Request, Authed);
     impl_member!(challenge, Challenge, Authed);
     impl_member!(id, str);
     impl_member!(timeout, OffsetDateTime);
+    impl_member!(workload, Option<String>);
 
     pub fn is_expired(&self) -> bool {
         *self.timeout() < OffsetDateTime::now_utc()
@@ -98,8 +116,14 @@ impl SessionStatus {
 
     pub fn attest(&mut self, token: String) {
         match self {
-            SessionStatus::Authed { id, timeout, .. } => {
+            SessionStatus::Authed {
+                id,
+                timeout,
+                workload,
+                ..
+            } => {
                 *self = SessionStatus::Attested {
+                    workload: workload.clone(),
                     token,
                     id: id.clone(),
                     timeout: *timeout,
@@ -178,6 +202,23 @@ impl SessionMap {
         Ok(matches!(outcome, PutOutcome::Updated { .. }))
     }
 
+    /// Only one replica may release a resource for this attested session.
+    pub async fn consume(&self, record: &SessionRecord) -> Result<bool> {
+        if record.status.is_expired() {
+            return Ok(false);
+        }
+        let deleted = self
+            .storage
+            .delete(
+                record.status.id(),
+                DeleteOptions {
+                    expected_revision: Some(record.revision),
+                },
+            )
+            .await?;
+        Ok(matches!(deleted, DeleteOutcome::Deleted))
+    }
+
     pub async fn purge_expired(&self) -> Result<u64> {
         self.storage
             .purge_expired()
@@ -198,6 +239,10 @@ mod tests {
     use super::*;
 
     fn authed_session() -> SessionStatus {
+        session_with_scope(None)
+    }
+
+    fn session_with_scope(scope: Option<String>) -> SessionStatus {
         SessionStatus::auth(
             Request {
                 version: "0.4.0".into(),
@@ -209,7 +254,35 @@ mod tests {
                 nonce: "nonce".into(),
                 extra_params: Value::Null,
             },
+            scope,
         )
+    }
+
+    #[test]
+    fn only_workload_cookies_require_https_and_strict_same_site() {
+        for workload in [false, true] {
+            let mut session = session_with_scope(workload.then(|| "broker-a".to_owned()));
+            let initial = session.cookie();
+            session.attest("test".into());
+            let renewed = session.cookie();
+            assert_eq!(initial, renewed);
+            for cookie in [initial, renewed] {
+                assert_eq!(cookie.secure(), workload.then_some(true));
+                assert_eq!(cookie.http_only(), workload.then_some(true));
+                assert_eq!(cookie.same_site(), workload.then_some(SameSite::Strict));
+            }
+        }
+    }
+
+    #[test]
+    fn workload_deadline_is_one_minute_including_attestation() {
+        let mut session = session_with_scope(Some("broker-a".into()));
+        let deadline = *session.timeout();
+        assert!(deadline <= OffsetDateTime::now_utc() + Duration::minutes(1));
+        assert!(!session.is_expired());
+        session.attest("test".into());
+        assert_eq!(session.timeout(), &deadline);
+        assert!(authed_session().timeout() > &(deadline + Duration::minutes(8)));
     }
 
     #[tokio::test]
@@ -231,6 +304,26 @@ mod tests {
             record.status,
             SessionStatus::Attested { token, .. } if token == "token"
         ));
+    }
+
+    #[tokio::test]
+    async fn workload_session_is_consumed_once_across_replicas() {
+        let storage: Storage = Arc::new(MemoryStorage::default());
+        let first = SessionMap::new(storage.clone());
+        let second = SessionMap::new(storage);
+        let session = session_with_scope(Some("broker-a".into()));
+        let id = session.id().to_owned();
+        first.insert(session).await.unwrap();
+        let mut stale = first.get(&id).await.unwrap().unwrap();
+        stale.status.attest("test".into());
+        assert!(first.update(&stale.status, stale.revision).await.unwrap());
+        assert!(!second.consume(&stale).await.unwrap());
+        let left = first.get(&id).await.unwrap().unwrap();
+        let right = second.get(&id).await.unwrap().unwrap();
+        assert_eq!(right.status.workload().as_deref(), Some("broker-a"));
+        let (a, b) = tokio::join!(first.consume(&left), second.consume(&right));
+        assert_ne!(a.unwrap(), b.unwrap());
+        assert!(first.get(&id).await.unwrap().is_none());
     }
 
     #[tokio::test]
