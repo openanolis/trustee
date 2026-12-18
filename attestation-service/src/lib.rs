@@ -219,6 +219,7 @@ pub struct VerificationRequest {
 }
 
 pub struct AttestationService {
+    allow_sample_attestation: bool,
     nvidia_config: verifier::nvidia_config::NvidiaVerifierConfig,
     rvps: Arc<dyn RvpsApi>,
     token_broker: Box<dyn AttestationTokenBroker + Send + Sync>,
@@ -299,6 +300,7 @@ impl AttestationService {
 
         let mut service = Self::from_components(rvps, token_broker, challenger);
         service.nvidia_config = config.nvidia_verifier;
+        service.allow_sample_attestation = config.allow_sample_attestation;
         Ok(service)
     }
 
@@ -311,6 +313,7 @@ impl AttestationService {
         challenger: JwtChallenger,
     ) -> Self {
         Self {
+            allow_sample_attestation: false,
             nvidia_config: Default::default(),
             rvps,
             token_broker,
@@ -421,6 +424,21 @@ impl AttestationService {
                 source: anyhow!("no verification requests provided"),
             }
             .into());
+        }
+
+        if !self.allow_sample_attestation {
+            if let Some((request_index, request)) = verification_requests
+                .iter()
+                .enumerate()
+                .find(|(_, request)| matches!(request.tee, Tee::Sample | Tee::SampleDevice))
+            {
+                return Err(AttestationError::UnsupportedTee {
+                    request_index,
+                    tee: request.tee,
+                    source: anyhow!("sample attestation is disabled"),
+                }
+                .into());
+            }
         }
 
         composite::verify_composite_bindings(&verification_requests)?;

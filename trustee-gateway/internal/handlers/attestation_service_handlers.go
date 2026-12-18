@@ -2,12 +2,10 @@ package handlers
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -90,10 +88,6 @@ func (h *AttestationServiceHandler) HandleAttestation(c *gin.Context) {
 		return
 	}
 
-	// Note: Session ID extraction might be different or not applicable for Attestation Service.
-	// For now, we'll leave it empty. If session management is needed, it should be implemented here.
-	sessionID := "" // Placeholder for session ID if applicable
-
 	// Parse AAInstanceInfo from request header
 	aaInstanceInfo, err := parseAAInstanceInfoAS(c)
 	if err != nil {
@@ -102,19 +96,9 @@ func (h *AttestationServiceHandler) HandleAttestation(c *gin.Context) {
 		aaInstanceInfo = &models.InstanceInfo{}
 	}
 
-	claims, err := extractClaimsFromAttestationResponse(string(responseBody))
-	if err != nil {
-		// Log the error but don't fail the request, claims might not always be present or parsable in the same way
-		logrus.Warnf("Failed to extract claims from Attestation Service response: %v", err)
-	}
-	logrus.Debugf("Attestation Service claims: %+v", claims)
-
-	// Create attestation record
+	// Keep only audit metadata. The response may contain a bearer credential.
 	record := &models.AttestationRecord{
 		ClientIP:      getClientIPAS(c, aaInstanceInfo),
-		SessionID:     sessionID, // Use extracted session ID if applicable
-		RequestBody:   "",        // Do not save evidence content
-		Claims:        claims,
 		Status:        resp.StatusCode,
 		Successful:    resp.StatusCode == http.StatusOK,
 		Timestamp:     time.Now(),
@@ -136,27 +120,6 @@ func (h *AttestationServiceHandler) HandleAttestation(c *gin.Context) {
 	// Set status code and write response body
 	c.Status(resp.StatusCode)
 	c.Writer.Write(responseBody)
-}
-
-// extractClaimsFromAttestationResponse extracts claims from the attestation service response.
-// This function might need to be adjusted based on the actual response format of the attestation-service.
-// For now, it uses the same logic as for KBS.
-func extractClaimsFromAttestationResponse(tokenString string) (string, error) {
-	// Check if the response is a JWT-like structure
-	parts := strings.Split(tokenString, ".")
-	if len(parts) == 3 {
-		payloadBase64 := parts[1]
-		payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadBase64)
-		if err != nil {
-			return "", fmt.Errorf("failed to decode JWT payload from attestation service response: %v", err)
-		}
-		return string(payloadBytes), nil
-	}
-	// If not JWT, or if claims are in a different format, this part needs adjustment.
-	// For now, we return the raw body if it's not a JWT, assuming it might be JSON claims directly.
-	// Or, return an error/empty string if claims are strictly expected in JWT format.
-	logrus.Debugf("Attestation service response is not a standard JWT, returning raw body for claims (or implement specific parsing): %s", tokenString)
-	return tokenString, nil
 }
 
 func (h *AttestationServiceHandler) HandleGeneralRequest(c *gin.Context) {

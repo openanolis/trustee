@@ -63,6 +63,7 @@ data:
 
     [attestation_service]
     type = "coco_as_grpc"
+    allow_sample_attestation = false
     {{- if .Values.as_ip }}
     as_addr = "http://{{ .Values.as_ip }}:{{ .Values.as.service.port }}"
     {{- else }}

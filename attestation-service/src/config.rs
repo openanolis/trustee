@@ -14,6 +14,10 @@ pub const DEFAULT_ARTIFACT_SERVER_ADDRESS: &str = "https://attest-pre.aliyuncs.c
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Config {
+    /// Only enable sample verifiers in isolated test environments.
+    #[serde(default)]
+    pub allow_sample_attestation: bool,
+
     /// NVIDIA verification defaults to local RIM; environment overrides apply
     /// when verifying GPU evidence. Also used by KBS's built-in AS.
     #[serde(default)]
@@ -73,6 +77,7 @@ impl Default for Config {
         Config {
             nvidia_verifier: Default::default(),
             storage_backend: None,
+            allow_sample_attestation: false,
             work_dir: default_work_dir(),
             rvps_config: RvpsConfig::default(),
             artifact_server_address: default_artifact_server_address(),
@@ -131,6 +136,7 @@ mod tests {
     #[rstest]
     #[case("./tests/configs/example1.json", Config {
         storage_backend: None,
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,
@@ -150,6 +156,7 @@ mod tests {
     })]
     #[case("./tests/configs/example2.json", Config {
         storage_backend: None,
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,
@@ -173,6 +180,7 @@ mod tests {
     })]
     #[case("./tests/configs/example3.json", Config {
         storage_backend: None,
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,
@@ -195,6 +203,7 @@ mod tests {
     })]
     #[case("./tests/configs/example4.json", Config {
         storage_backend: None,
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,
@@ -221,6 +230,7 @@ mod tests {
     })]
     #[case("./tests/configs/example5.json", Config {
         storage_backend: None,
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,
