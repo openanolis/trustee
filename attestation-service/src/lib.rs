@@ -162,6 +162,10 @@ pub struct VerificationRequest {
     pub init_data: Option<InitDataInput>,
 }
 
+#[derive(Debug, Error)]
+#[error("sample attestation is disabled")]
+pub struct SampleDisabled;
+
 pub struct AttestationService {
     _config: Config,
     rvps: Box<dyn RvpsApi + Send + Sync>,
@@ -235,6 +239,14 @@ impl AttestationService {
 
         if verification_requests.is_empty() {
             bail!("No verification requests provided.")
+        }
+
+        if !self._config.allow_sample_attestation
+            && verification_requests
+                .iter()
+                .any(|request| matches!(request.tee, Tee::Sample | Tee::SampleDevice))
+        {
+            return Err(SampleDisabled.into());
         }
 
         for verification_request in verification_requests {

@@ -11,7 +11,6 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kbs_types::{Attestation, Challenge, Request, Tee, TeePubKey};
 use lazy_static::lazy_static;
-use log::{debug, info};
 use rand::{thread_rng, Rng};
 use semver::{BuildMetadata, Prerelease, Version, VersionReq};
 use serde::{Deserialize, Serialize};
@@ -159,9 +158,15 @@ pub trait Attest: Send + Sync {
     }
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("sample attestation is disabled")]
+pub(crate) struct SampleDisabled;
+
 /// Attestation Service
 #[derive(Clone)]
 pub struct AttestationService {
+    allow_sample_attestation: bool,
+
     /// Attestation Module
     inner: Arc<dyn Attest>,
 
@@ -180,6 +185,12 @@ pub struct SetPolicyInput {
 
 impl AttestationService {
     pub async fn new(config: AttestationConfig) -> Result<Self> {
+        let allow_sample_attestation = match &config.attestation_service {
+            #[cfg(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier"))]
+            AttestationServiceConfig::CoCoASBuiltIn(cfg) => cfg.allow_sample_attestation,
+            #[cfg(feature = "coco-as-grpc")]
+            AttestationServiceConfig::CoCoASGrpc(cfg) => cfg.allow_sample_attestation,
+        };
         let inner = match config.attestation_service {
             #[cfg(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier"))]
             AttestationServiceConfig::CoCoASBuiltIn(cfg) => {
@@ -213,6 +224,7 @@ impl AttestationService {
         });
         Ok(Self {
             inner,
+            allow_sample_attestation,
             timeout: config.timeout,
             session_map,
         })
@@ -257,8 +269,20 @@ impl AttestationService {
             .map_err(|e| Error::RcarAuthFailed { source: e })
     }
 
+    pub(crate) fn allows_sample_attestation(&self) -> bool {
+        self.allow_sample_attestation
+    }
+
+    fn check_tee(&self, tee: Tee) -> anyhow::Result<()> {
+        if !self.allow_sample_attestation && matches!(tee, Tee::Sample | Tee::SampleDevice) {
+            return Err(SampleDisabled.into());
+        }
+        Ok(())
+    }
+
     async fn __auth(&self, request: &[u8]) -> anyhow::Result<HttpResponse> {
         let request: Request = serde_json::from_slice(request).context("deserialize Request")?;
+        self.check_tee(request.tee)?;
         let version = Version::parse(&request.version).context("failed to parse KBS version")?;
         if !VERSION_REQ.matches(&version) {
             bail!(
@@ -311,17 +335,11 @@ impl AttestationService {
                 .ok_or(anyhow!("No cookie found"))?;
             let session = session.get();
 
-            debug!("Session ID {}", session.id());
-
             if session.is_expired() {
                 bail!("session expired.");
             }
 
             if let SessionStatus::Attested { token, .. } = session {
-                debug!(
-                    "Session {} is already attested. Skip attestation and return the old token",
-                    session.id()
-                );
                 let body = serde_json::to_string(&json!({
                     "token": token,
                 }))
@@ -333,10 +351,7 @@ impl AttestationService {
                     .body(body));
             }
 
-            let attestation_str = serde_json::to_string_pretty(&attestation)
-                .context("Failed to serialize Attestation")?;
-            debug!("Attestation: {attestation_str}");
-
+            self.check_tee(session.request().tee)?;
             (session.request().tee, session.challenge().nonce.to_string())
         };
 
@@ -385,6 +400,7 @@ impl AttestationService {
             let additional_evidence: HashMap<Tee, TeeEvidence> =
                 serde_json::from_str(&composite_evidence.additional_evidence)?;
             for (tee, tee_evidence) in additional_evidence {
+                self.check_tee(tee)?;
                 evidence_to_verify.push(IndependentEvidence {
                     tee,
                     tee_evidence,
@@ -437,8 +453,6 @@ impl AttestationService {
             .context("session not found")?;
 
         let session = session.get();
-
-        info!("Cookie {} request to get resource", session.id());
 
         if session.is_expired() {
             bail!("The session is expired");

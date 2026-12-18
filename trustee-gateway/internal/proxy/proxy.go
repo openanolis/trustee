@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"strings"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/openanolis/trustee/gateway/internal/config"
-	"github.com/sirupsen/logrus"
 )
 
 // ServiceType represents the type of service being proxied
@@ -252,15 +250,6 @@ func (p *Proxy) forwardRequest(c *gin.Context, serviceType ServiceType) (*http.R
 	resp, err := client.Do(targetReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request to target: %w", err)
-	}
-
-	// Log the request and response
-	if logrus.GetLevel() >= logrus.DebugLevel {
-		reqDump, _ := httputil.DumpRequest(targetReq, false)
-		logrus.Debugf("Forwarded request to %s:\n%s", targetURL.String(), string(reqDump))
-
-		respDump, _ := httputil.DumpResponse(resp, false)
-		logrus.Debugf("Received response from %s:\n%s", targetURL.String(), string(respDump))
 	}
 
 	// Create a buffer for the response body

@@ -23,6 +23,46 @@ macro_rules! kbs_path {
     };
 }
 
+// Reject previously issued sample tokens too, including tokens restored from
+// a shared session store. Check the verifier's evidence namespace, never
+// user-supplied runtime data.
+fn contains_sample_evidence(claims: &serde_json::Value) -> bool {
+    if let Some(submods) = claims.get("submods").and_then(|v| v.as_object()) {
+        for submod in submods.values() {
+            if let Some(evidence) = submod.get("ear.veraison.annotated-evidence") {
+                if evidence.get("sample").is_some() || evidence.get("sampledevice").is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(tcb) = claims.get("tcb-status").and_then(|v| v.as_object()) {
+        return tcb
+            .keys()
+            .any(|key| key.starts_with("sample.") || key.starts_with("sampledevice."));
+    }
+    false
+}
+
+#[test]
+fn sample_evidence_in_signed_claims() {
+    use serde_json::json;
+    assert!(contains_sample_evidence(&json!({
+        "submods": {"cpu0": {"ear.veraison.annotated-evidence": {"sample": {}}}}
+    })));
+    assert!(contains_sample_evidence(&json!({
+        "submods": {"gpu1": {"ear.veraison.annotated-evidence": {"sampledevice": {}}}}
+    })));
+    assert!(contains_sample_evidence(
+        &json!({"tcb-status": {"sample.svn": 1}})
+    ));
+    assert!(!contains_sample_evidence(&json!({
+        "submods": {"cpu0": {"ear.veraison.annotated-evidence": {
+            "tdx": {}, "runtime_data_claims": {"sample": true}
+        }}}
+    })));
+}
+
 /// The KBS API server
 #[derive(Clone)]
 pub struct ApiServer {
@@ -46,6 +86,12 @@ impl ApiServer {
             .await
         {
             return Ok(token);
+        }
+
+        // A key supplied by a client is not a trust anchor. Only the token
+        // from our own attested session may use an unpinned AS key.
+        if self.config.attestation_token.insecure_key {
+            anyhow::bail!("external attestation tokens require a trusted signing key");
         }
 
         let bearer = Authorization::<Bearer>::parse(request)
@@ -176,12 +222,14 @@ pub(crate) async fn api(
             .map_err(From::from),
         #[cfg(feature = "as")]
         "attestation-policy" if request.method() == Method::POST => {
+            core.admin_auth.validate_auth(&request)?;
             core.attestation_service.set_policy(&body).await?;
 
             Ok(HttpResponse::Ok().finish())
         }
         #[cfg(feature = "as")]
         "attestation-policy" if request.method() == Method::GET && !additional_path.is_empty() => {
+            core.admin_auth.validate_auth(&request)?;
             let policy_id = additional_path.strip_prefix('/').unwrap_or(additional_path);
 
             let policy = core.attestation_service.get_policy(policy_id).await?;
@@ -193,6 +241,7 @@ pub(crate) async fn api(
         "attestation-policy"
             if request.method() == Method::DELETE && !additional_path.is_empty() =>
         {
+            core.admin_auth.validate_auth(&request)?;
             let policy_id = additional_path.strip_prefix('/').unwrap_or(additional_path);
 
             core.attestation_service.delete_policy(policy_id).await?;
@@ -200,6 +249,7 @@ pub(crate) async fn api(
         }
         #[cfg(feature = "as")]
         "attestation-policies" if request.method() == Method::GET => {
+            core.admin_auth.validate_auth(&request)?;
             let policies = core.attestation_service.list_policies().await?;
             let policies_json = serde_json::to_string(&policies)?;
 
@@ -224,6 +274,7 @@ pub(crate) async fn api(
             Ok(HttpResponse::Ok().content_type("text/xml").body(policy))
         }
         "resources" if request.method() == Method::GET => {
+            core.admin_auth.validate_auth(&request)?;
             // Get the resource plugin
             let plugin = core
                 .plugin_manager
@@ -274,6 +325,14 @@ pub(crate) async fn api(
                     .map_err(|_| Error::TokenNotFound)?;
 
                 let claims = core.token_verifier.verify(token).await?;
+
+                #[cfg(feature = "as")]
+                let allow_sample = core.attestation_service.allows_sample_attestation();
+                #[cfg(not(feature = "as"))]
+                let allow_sample = false;
+                if !allow_sample && contains_sample_evidence(&claims) {
+                    return Err(Error::PolicyDeny);
+                }
 
                 let claim_str = serde_json::to_string(&claims)?;
 

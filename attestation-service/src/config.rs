@@ -12,6 +12,10 @@ pub const DEFAULT_WORK_DIR: &str = "/opt/confidential-containers/attestation-ser
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Config {
+    /// Permit software-only test evidence. Never enable this in production.
+    #[serde(default)]
+    pub allow_sample_attestation: bool,
+
     /// The location for Attestation Service to store data.
     #[serde(default = "default_work_dir")]
     pub work_dir: PathBuf,
@@ -45,6 +49,7 @@ impl Default for Config {
     // Construct a default instance of `Config`
     fn default() -> Config {
         Config {
+            allow_sample_attestation: false,
             work_dir: default_work_dir(),
             rvps_config: RvpsConfig::default(),
             attestation_token_broker: AttestationTokenConfig::default(),
@@ -90,6 +95,7 @@ mod tests {
 
     #[rstest]
     #[case("./tests/configs/example1.json", Config {
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage: ReferenceValueStorageConfig::LocalFs(local_fs::Config::default()),
@@ -102,6 +108,7 @@ mod tests {
         })
     })]
     #[case("./tests/configs/example2.json", Config {
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage: ReferenceValueStorageConfig::LocalFs(local_fs::Config::default()),
@@ -118,6 +125,7 @@ mod tests {
         })
     })]
     #[case("./tests/configs/example3.json", Config {
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage: ReferenceValueStorageConfig::LocalFs(local_fs::Config::default()),
@@ -133,6 +141,7 @@ mod tests {
         })
     })]
     #[case("./tests/configs/example4.json", Config {
+        allow_sample_attestation: false,
         work_dir: PathBuf::from("/var/lib/attestation-service/"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage: ReferenceValueStorageConfig::LocalFs(local_fs::Config::default()),

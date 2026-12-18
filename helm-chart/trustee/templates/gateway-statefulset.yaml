@@ -39,6 +39,8 @@ spec:
             - "--config"
             - "/app/config.yaml"
           env:
+            - name: TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY
+              value: /run/trustee-admin/public.pub
             - name: RUST_LOG
               value: {{ .Values.log_level }}
           ports:
@@ -48,12 +50,21 @@ spec:
           resources:
             {{- toYaml .Values.gateway.resources | nindent 12 }}
           volumeMounts:
+            - name: admin-public-key
+              mountPath: /run/trustee-admin
+              readOnly: true
             - name: config
               mountPath: /app/config.yaml
               subPath: trustee-gateway.yml
             - name: data
               mountPath: /app/data
       volumes:
+        - name: admin-public-key
+          secret:
+            secretName: {{ .Values.kbs.userKeysSecretName }}
+            items:
+              - key: public.pub
+                path: public.pub
         - name: config
           configMap:
             name: gateway-config

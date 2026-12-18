@@ -231,7 +231,13 @@ pub async fn attestation(
         .await
         .evaluate(verification_requests, policy_ids)
         .await
-        .map_err(|e| Error::InternalError(anyhow!("attestation report evaluate: {e}")))?;
+        .map_err(|e| {
+            if e.is::<attestation_service::SampleDisabled>() {
+                Error::Forbidden(e)
+            } else {
+                Error::InternalError(anyhow!("attestation report evaluate: {e}"))
+            }
+        })?;
     Ok(HttpResponse::Ok().body(token))
 }
 

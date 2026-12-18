@@ -38,6 +38,9 @@ pub const COCO_AS_HASH_ALGORITHM: &str = "sha384";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct GrpcConfig {
+    /// Test deployments only. The remote AS must also opt in.
+    #[serde(default)]
+    pub allow_sample_attestation: bool,
     #[serde(default = "default_as_addr")]
     pub as_addr: String,
     #[serde(default = "default_pool_size")]
@@ -55,6 +58,7 @@ fn default_pool_size() -> u64 {
 impl Default for GrpcConfig {
     fn default() -> Self {
         Self {
+            allow_sample_attestation: false,
             as_addr: DEFAULT_AS_ADDR.to_string(),
             pool_size: DEFAULT_POOL_SIZE,
         }

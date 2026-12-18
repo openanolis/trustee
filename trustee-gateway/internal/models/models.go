@@ -18,9 +18,9 @@ type InstanceInfo struct {
 type AttestationRecord struct {
 	gorm.Model
 	ClientIP      string            `json:"client_ip"`
-	SessionID     string            `json:"session_id"`
-	RequestBody   string            `json:"request_body"`
-	Claims        string            `json:"claims"`
+	SessionID     string            `json:"-"`
+	RequestBody   string            `json:"-"`
+	Claims        string            `json:"-"`
 	Status        int               `json:"status"`
 	Successful    bool              `json:"successful"`
 	Timestamp     time.Time         `json:"timestamp"`
@@ -32,7 +32,7 @@ type AttestationRecord struct {
 type ResourceRequest struct {
 	gorm.Model
 	ClientIP     string            `json:"client_ip"`
-	SessionID    string            `json:"session_id"`
+	SessionID    string            `json:"-"`
 	Repository   string            `json:"repository"`
 	Type         string            `json:"type"`
 	Tag          string            `json:"tag"`

@@ -18,7 +18,7 @@ kbs:
   image:
     repository: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/kbs
     pullPolicy: IfNotPresent
-    tag: "1.7.4"
+    tag: "1.7.4-2"
 
   imagePullSecrets: []
 
@@ -39,7 +39,7 @@ kbs:
     # runAsUser: 1000
 
   service:
-    type: LoadBalancer
+    type: ClusterIP
     port: 8080
     loadBalancerType: intranet
 
@@ -82,7 +82,7 @@ as:
   image:
     repository: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/as
     pullPolicy: IfNotPresent
-    tag: "1.7.4"
+    tag: "1.7.4-2"
 
   imagePullSecrets: []
 
@@ -130,7 +130,7 @@ asrestful:
   image:
     repository: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/as-restful
     pullPolicy: IfNotPresent
-    tag: "1.7.4"
+    tag: "1.7.4-2"
 
   imagePullSecrets: []
 
@@ -151,7 +151,7 @@ asrestful:
     # runAsUser: 1000
 
   service:
-    type: LoadBalancer
+    type: ClusterIP
     port: 50005
     loadBalancerType: intranet
 
@@ -224,7 +224,7 @@ gateway:
   image:
     repository: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/trustee-gateway
     pullPolicy: IfNotPresent
-    tag: "1.7.4"
+    tag: "1.7.4-2"
 
   imagePullSecrets: []
 

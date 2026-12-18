@@ -10,6 +10,7 @@ metadata:
 data:
   config.json: |
     {
+        "allow_sample_attestation": false,
         "work_dir": "/opt/confidential-containers/attestation-service",
         "policy_engine": "opa",
         "rvps_config": {
