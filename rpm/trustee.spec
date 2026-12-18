@@ -5,7 +5,7 @@
 %bcond_with check
 
 Name:           trustee
-Version:        1.11.1
+Version:        1.11.2
 Release:	    %{alinux_release}%{?dist}
 Summary:        Daemon services for attestation and secret distribution
 Group:          Applications/System
@@ -224,6 +224,13 @@ fi
 /var/lib/attestation/token/ear/policies/opa/default.rego
 
 %changelog
+* Fri Dec 18 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.2-1
+- Verifier: report the SHA-256 fingerprint of the verified Hygon CSV chip
+  endorsement certificate body
+- Policy: require enrolled CSV guest profiles in the built-in, Helm and
+  challenge client policies; check guest identity, key digest and policy
+- CI: check shipped EAR policies for rules that can bypass appraisal
+
 * Thu Dec 17 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.1-1
 - Verifier: expose SGX DCAP TCB status and collateral expiry in evidence claims
 - Policy: appraise initialized, non-debug SGX enclaves against RVPS MRENCLAVE
