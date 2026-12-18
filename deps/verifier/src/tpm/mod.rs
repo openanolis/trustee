@@ -25,7 +25,8 @@ use tss_esapi::traits::UnMarshall;
 use crate::tpm_registrar;
 
 const TPM_REPORT_DATA_SIZE: usize = 32;
-const DEFAULT_AAEL_PCR: u32 = 17;
+const AAEL_PCR_RPM: u32 = 16;
+const AAEL_PCR_DEFAULT: u32 = 17;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TpmEvidence {
@@ -197,7 +198,7 @@ impl Verifier for TpmVerifier {
     }
 }
 
-/// Replay the default AAEL PCR against a value from a quote whose signature
+/// Replay the AAEL PCR against a value from a quote whose signature
 /// and aggregate PCR digest have already been verified. The signed PCR
 /// selection must confirm that the evidence array is indexed by PCR number.
 pub(crate) fn verified_tpm_aael(
@@ -230,20 +231,55 @@ pub(crate) fn verified_tpm_aael(
             && pcrs.iter().all(|pcr| pcr.len() == 64),
         "AAEL appraisal requires indexed 256-bit PCR values in the expected signed bank"
     );
-    let reference = pcrs
-        .get(DEFAULT_AAEL_PCR as usize)
-        .context("Signed TPM bank is missing the default AAEL PCR")?;
-    let reference = hex::decode(reference)?;
     let ccel = CcEventLog::try_from(engine.decode(log)?)?;
-    ccel.replay_and_match(vec![ReferenceMeasurement {
-        index: DEFAULT_AAEL_PCR,
-        algorithm,
-        reference,
-    }])?;
-    let entries = ccel.aael_from_replayed_registers(algorithm, &[DEFAULT_AAEL_PCR])?;
-    if entries.is_empty() {
+    appraise_aael(&ccel, pcrs, algorithm)
+}
+
+/// AA's RPM uses PCR16 and its built-in default is PCR17. Select exactly
+/// one from the log, then authenticate it against the indexed signed bank.
+fn appraise_aael(
+    ccel: &CcEventLog,
+    pcrs: &[String],
+    algorithm: TcgAlgorithm,
+) -> Result<Option<Value>> {
+    // Older agents may prepend firmware events from other registers. Only
+    // AAEL tags select the register. All events in that register must then
+    // pass aael_from_replayed_registers, including non-file measurements.
+    let mut registers = ccel
+        .log
+        .iter()
+        .filter(|e| {
+            e.event_type == TcgEventType::EvEventTag
+                && e.details.unicode_name.as_deref() == Some("AAEL")
+        })
+        .map(|e| e.index);
+    let Some(index) = registers.next() else {
         return Ok(None);
+    };
+    ensure!(
+        matches!(index, AAEL_PCR_RPM | AAEL_PCR_DEFAULT) && registers.all(|other| other == index),
+        "AAEL must use a single PCR (16 or 17)"
+    );
+
+    // Both paths require signed coverage of PCR17. Do not accept a PCR16
+    // log in place of an active PCR17, even if its own replay would match.
+    // An unused PCR17 reads all ones on PC Client TPMs or zeros on some vTPMs.
+    let pcr17 = pcrs
+        .get(AAEL_PCR_DEFAULT as usize)
+        .context("Signed TPM bank is missing PCR17")?;
+    if index == AAEL_PCR_RPM {
+        let value = hex::decode(pcr17)?;
+        ensure!(
+            value == [0xff; 32] || value == [0; 32],
+            "PCR16 AAEL conflicts with an active PCR17"
+        );
     }
+    ccel.replay_and_match(vec![ReferenceMeasurement {
+        index,
+        algorithm,
+        reference: hex::decode(&pcrs[index as usize])?,
+    }])?;
+    let entries = ccel.aael_from_replayed_registers(algorithm, &[index])?;
     Ok(Some(serde_json::to_value(entries)?))
 }
 
@@ -893,6 +929,109 @@ fn pkey_from_tpm2b_public(tpm2b_public: &[u8]) -> Result<PKey<openssl::pkey::Pub
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::eventlog::ccel::{event_tag::EvEventTagParser, EventDataParser};
+    use ::eventlog::{ElDigest, EventDetails, EventlogEntry};
+    use base64::engine::general_purpose::STANDARD;
+    use sm3::Sm3;
+
+    // Reproduce a parsed AA tagged event and the corresponding quoted PCR.
+    fn aael_fixture(index: u32, alg: TcgAlgorithm) -> (CcEventLog, Vec<String>) {
+        let hash = |data: &[u8]| match alg {
+            TcgAlgorithm::Sha256 => Sha256::digest(data).to_vec(),
+            TcgAlgorithm::Sm3 => Sm3::digest(data).to_vec(),
+            _ => unreachable!(),
+        };
+        let payload = b"file /etc/test abcd";
+        let mut tag = 0x4141454cu32.to_le_bytes().to_vec();
+        tag.extend((payload.len() as u32).to_le_bytes());
+        tag.extend(payload);
+        let digest = hash(&tag);
+        let mut pcrs = vec!["00".repeat(32); 24];
+        pcrs[index as usize] = hex::encode(hash(&[&[0u8; 32][..], &digest].concat()));
+        let event = EventlogEntry {
+            index,
+            details: EvEventTagParser.parse(tag.clone()).unwrap(),
+            event_type: TcgEventType::EvEventTag,
+            event: STANDARD.encode(tag),
+            digests: vec![ElDigest { alg, digest }],
+        };
+        (CcEventLog { log: vec![event] }, pcrs)
+    }
+
+    #[test]
+    fn aael_accepts_both_aa_defaults_for_tpm_and_hygon_tpm() {
+        for alg in [TcgAlgorithm::Sha256, TcgAlgorithm::Sm3] {
+            for index in [16, 17] {
+                let (log, mut pcrs) = aael_fixture(index, alg);
+                let entries = appraise_aael(&log, &pcrs, alg).unwrap().unwrap();
+                assert_eq!(entries[0]["index"], index);
+                assert_eq!(entries[0]["details"]["data"]["operation"], "/etc/test");
+                if index == 16 {
+                    pcrs[17] = "ff".repeat(32);
+                } else {
+                    // Other software using PCR16 must not break existing PCR17 AAEL.
+                    pcrs[16] = "ab".repeat(32);
+                }
+                assert_eq!(appraise_aael(&log, &pcrs, alg).unwrap().unwrap(), entries);
+            }
+        }
+    }
+
+    #[test]
+    fn aael_only_ignores_firmware_events_outside_its_pcr() {
+        let alg = TcgAlgorithm::Sha256;
+        let (mut log, pcrs) = aael_fixture(17, alg);
+        let firmware = EventlogEntry {
+            index: 0,
+            details: EventDetails::empty(),
+            event_type: TcgEventType::EvNoAction,
+            event: String::new(),
+            digests: vec![],
+        };
+        log.log.insert(0, firmware);
+        let result = appraise_aael(&log, &pcrs, alg).unwrap().unwrap();
+        assert_eq!(result.as_array().unwrap().len(), 1);
+        assert_eq!(result[0]["index"], 17);
+        log.log[0].index = 17;
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+        let (other, _) = aael_fixture(15, alg);
+        log.log[0] = other.log[0].clone();
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+    }
+
+    #[test]
+    fn aael_rejects_ambiguous_or_unsupported_registers() {
+        let alg = TcgAlgorithm::Sha256;
+        let (mut log, mut pcrs) = aael_fixture(16, alg);
+        assert!(appraise_aael(&log, &pcrs[..17], alg).is_err());
+        pcrs[17] = "01".repeat(32);
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+        pcrs[17] = "ff".repeat(32);
+        let (other, _) = aael_fixture(17, alg);
+        log.log.extend(other.log);
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+        log.log.reverse();
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+        log.log.clear();
+        assert!(appraise_aael(&log, &pcrs, alg).unwrap().is_none());
+        let (log, pcrs) = aael_fixture(15, alg);
+        assert!(appraise_aael(&log, &pcrs, alg).is_err());
+    }
+
+    #[test]
+    fn aael_requires_replay_and_payload_authentication_on_both_pcrs() {
+        for index in [16, 17] {
+            let alg = TcgAlgorithm::Sha256;
+            let (mut log, mut pcrs) = aael_fixture(index, alg);
+            assert!(appraise_aael(&log, &pcrs, TcgAlgorithm::Sm3).is_err());
+            let selected = index as usize;
+            let correct = std::mem::replace(&mut pcrs[selected], "00".repeat(32));
+            assert!(appraise_aael(&log, &pcrs, alg).is_err());
+            pcrs[selected] = correct;
+            log.log[0].event = STANDARD.encode(b"changed payload");
+            assert!(appraise_aael(&log, &pcrs, alg).is_err());
+        }
+    }
 
     #[test]
     fn replayed_pcr_is_checked_against_quote() {
