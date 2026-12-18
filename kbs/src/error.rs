@@ -128,6 +128,12 @@ impl ResponseError for Error {
                     }
                     // Client provided invalid/unsupported claims or inputs
                     AttestationError::ExtractTeePubKeyFailed { .. } => HttpResponse::BadRequest(),
+                    AttestationError::RcarAuthFailed { source }
+                    | AttestationError::RcarAttestFailed { source }
+                        if source.is::<crate::attestation::backend::SampleDisabled>() =>
+                    {
+                        HttpResponse::Forbidden()
+                    }
                     // Upstream handshake failures → treat as Bad Gateway to indicate dependency issue
                     AttestationError::RcarAuthFailed { .. }
                     | AttestationError::RcarAttestFailed { .. } => HttpResponse::BadGateway(),
