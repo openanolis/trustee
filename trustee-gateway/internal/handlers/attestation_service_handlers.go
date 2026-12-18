@@ -212,6 +212,9 @@ func (h *AttestationServiceHandler) GetAttestationPolicy(c *gin.Context) {
 
 // ListAttestationPolicies handles listing all attestation policies from AttestationService
 func (h *AttestationServiceHandler) ListAttestationPolicies(c *gin.Context) {
+	// Both gateway aliases expose /policies. RESTful AS lists at /policy.
+	c.Request.URL.Path = "/policy"
+	c.Request.URL.RawPath = ""
 	// Forward the request to Attestation Service
 	resp, err := h.proxy.ForwardToAttestationService(c)
 	if err != nil {
