@@ -140,6 +140,26 @@ configuration claims remain non-affirmative because its boot log lacks replay
 against signed PCRs. A software `SYSTEM` appraisal also keeps the default
 non-affirmative trust values.
 
+#### TPM runtime measurements
+
+Trustee accepts an AA event log using PCR16 (the Attestation Agent RPM
+configuration) or PCR17 (the agent's built-in default). No PCR setting or
+new RVPS key is needed. Existing file paths and approved digests still apply.
+The `index` on each `verified_aael` entry identifies the quoted PCR.
+
+All AAEL events must use one register. The signed PCR selection must cover
+both registers in the expected bank (SHA-256 for TPM, SM3 for Hygon TPM).
+Trustee accepts a PCR16 log only when the signed PCR17 is all ones or all
+zeros. It never retries another PCR after a replay failure. Mixed AAEL
+registers, missing file evidence or an unverified payload cannot satisfy
+the default file rule.
+
+On PC Client TPMs, software at locality 0 can reset PCR16. A matching quote
+and replay authenticate the current value and log, but cannot prove that
+PCR16 has never been reset. Deployments requiring PCR17 can additionally
+require `input.tpm.verified_aael[0].index == 17` in their existing file rule.
+See the [TCG PC Client TPM Profile, section 4.6](https://medias.cdn.trustedcomputinggroup.org/production/PC_Client_Specific_Platform_TPM_Profile_for_TPM_2p0_Version_1p06_pub_dfe1482304.pdf#page=30).
+
 ### Hygon CSV enrollment
 
 The built-in EAR, Helm and challenge client RPM policies require the RVPS
