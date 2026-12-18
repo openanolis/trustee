@@ -5,7 +5,7 @@
 %bcond_with check
 
 Name:           trustee
-Version:        1.11.2
+Version:        1.11.3
 Release:	    %{alinux_release}%{?dist}
 Summary:        Daemon services for attestation and secret distribution
 Group:          Applications/System
@@ -224,6 +224,12 @@ fi
 /var/lib/attestation/token/ear/policies/opa/default.rego
 
 %changelog
+* Fri Dec 18 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.3-1
+- Verifier: accept TPM and Hygon TPM AA event logs bound to PCR16 or PCR17
+  and require an inactive signed PCR17 for PCR16 logs
+- Verifier: use verified dcap-qvl 0.7.1 claims in the pure Rust TDX backend,
+  reject TD profiling and preserve retryable PCCS errors
+
 * Fri Dec 18 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.2-1
 - Verifier: report the SHA-256 fingerprint of the verified Hygon CSV chip
   endorsement certificate body
