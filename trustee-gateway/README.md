@@ -6,7 +6,7 @@ Trustee Gateway 是 Trustee 项目的重要组件，它作为 KBS（Key Broker S
 
 - **统一接入点**：为 KBS 和 RVPS 等后端服务提供统一的 API 接入点
 - **请求转发**：智能代理请求到相应的后端服务
-- **后端访问控制**：KBS 校验管理员 JWT 和证明 token；Gateway 自身接口及 AS 管理接口需由部署侧访问控制保护
+- Gateway 使用 `TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY` 指向的 Ed25519 公钥校验管理请求，与 KBS 共用管理员公钥。资源读取仍由 KBS 校验证明。
 - **审计日志**：记录关键操作，包括证明请求和资源访问
 - **资源管理**：将资源、策略和参考值操作转发到权威后端，不维护本地状态副本
 - **健康检查**：监控后端服务的可用性
@@ -32,10 +32,11 @@ Trustee Gateway 包含以下主要模块：
 - **代理模块**：负责请求转发到后端服务
 - **处理器模块**：处理各类API请求（KBS、RVPS、审计等）
 - **持久化模块**：仅存储审计和实例心跳；单副本可使用 SQLite，多副本使用 MySQL
-- **中间件模块**：提供日志记录、CORS 等通用功能，不代替部署侧用户鉴权
+- **中间件模块**：提供管理员 JWT 校验、日志记录和 CORS 处理
 
 RVPS 管理请求实际经过 Gateway -> KBS -> AS -> RVPS；Gateway 的直接 RVPS
 gRPC 客户端用于健康检查。AS HTTP 接口直接转发到 RESTful AS。
+两个 Compose 示例仅在宿主机回环地址映射 AS 和 RVPS 端口。远程管理请通过 Gateway 并启用 TLS。
 
 完整接口、请求格式、认证和缓存边界见 [API 文档](trustee_gateway_api.md)。
 完整真实服务 API 测试见 [E2E 测试说明](test/e2e/README.md)：CI 覆盖 45 个操作、

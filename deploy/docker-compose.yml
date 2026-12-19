@@ -20,7 +20,7 @@ services:
   as:
     image: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/as:latest
     ports:
-      - "${AS_PORT:-50004}:50004"
+      - "127.0.0.1:${AS_PORT:-50004}:50004"
     restart: always
     environment:
       RUST_LOG: debug
@@ -41,7 +41,7 @@ services:
   as-restful:
     image: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/as-restful:latest
     ports:
-      - "${AS_RESTFUL_PORT:-50005}:50005"
+      - "127.0.0.1:${AS_RESTFUL_PORT:-50005}:50005"
     restart: always
     environment:
       RUST_LOG: debug
@@ -63,7 +63,7 @@ services:
     image: trustee-registry.cn-hangzhou.cr.aliyuncs.com/instance/rvps:latest
     restart: always
     ports:
-      - "${RVPS_PORT:-50003}:50003"
+      - "127.0.0.1:${RVPS_PORT:-50003}:50003"
     volumes:
       - ./reference-values:/opt/trustee/reference_values:rw
       - ./configs/rvps.json:/etc/trustee/rvps.json:rw
@@ -80,7 +80,10 @@ services:
     restart: always
     ports:
       - "${GATEWAY_PORT:-8081}:8081"
+    environment:
+      TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY: /etc/trustee/public.pub
     volumes:
+      - ./kbs-public.pub:/etc/trustee/public.pub:ro
       - ./configs/trustee-gateway.yml:/app/config.yaml:rw
       - ../trustee-gateway/data:/app/data:rw
     command: [

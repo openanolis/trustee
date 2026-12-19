@@ -2,12 +2,10 @@ package handlers
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -129,15 +127,6 @@ func (h *KBSHandler) HandleAttest(c *gin.Context) {
 		return
 	}
 
-	// Get session ID from cookies
-	sessionID := ""
-	for _, cookie := range c.Request.Cookies() {
-		if cookie.Name == "kbs-session-id" {
-			sessionID = cookie.Value
-			break
-		}
-	}
-
 	// Parse AAInstanceInfo from request header
 	aaInstanceInfo, err := parseAAInstanceInfo(c)
 	if err != nil {
@@ -146,18 +135,9 @@ func (h *KBSHandler) HandleAttest(c *gin.Context) {
 		aaInstanceInfo = &models.InstanceInfo{}
 	}
 
-	claims, err := extractClaims(string(responseBody))
-	if err != nil {
-		logrus.Errorf("Failed to extract claims from attestation response: %v", err)
-	}
-	logrus.Debugf("Attestation claims: %+v", claims)
-
-	// Create attestation record
+	// Keep only audit metadata. The response may contain a bearer credential.
 	record := &models.AttestationRecord{
 		ClientIP:      getClientIP(c, aaInstanceInfo),
-		SessionID:     sessionID,
-		RequestBody:   "", // Do not save evidence content
-		Claims:        claims,
 		Status:        resp.StatusCode,
 		Successful:    resp.StatusCode == http.StatusOK,
 		Timestamp:     time.Now(),
@@ -179,24 +159,6 @@ func (h *KBSHandler) HandleAttest(c *gin.Context) {
 	// Set status code and write response body
 	c.Status(resp.StatusCode)
 	c.Writer.Write(responseBody)
-}
-
-func extractClaims(tokenString string) (string, error) {
-	parts := strings.Split(tokenString, ".")
-	if len(parts) != 3 {
-		return "", fmt.Errorf("token invalid, expected 3 parts, got %d", len(parts))
-	}
-
-	payloadBase64 := parts[1]
-
-	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadBase64)
-	if err != nil {
-		return "", fmt.Errorf("failed to decode payload: %v", err)
-	}
-
-	claims := string(payloadBytes)
-
-	return claims, nil
 }
 
 // HandleResourceAdminRequest proxies resource-storage maintenance endpoints to
@@ -306,15 +268,6 @@ func (h *KBSHandler) HandleGetResource(c *gin.Context) {
 	resourceType := c.Param("type")
 	tag := c.Param("tag")
 
-	// Record the request
-	sessionID := ""
-	for _, cookie := range c.Request.Cookies() {
-		if cookie.Name == "kbs-session-id" {
-			sessionID = cookie.Value
-			break
-		}
-	}
-
 	// Parse AAInstanceInfo from request header
 	aaInstanceInfo, err := parseAAInstanceInfo(c)
 	if err != nil {
@@ -326,7 +279,6 @@ func (h *KBSHandler) HandleGetResource(c *gin.Context) {
 	// Create a record for this request
 	requestRecord := &models.ResourceRequest{
 		ClientIP:     getClientIP(c, aaInstanceInfo),
-		SessionID:    sessionID,
 		Repository:   repository,
 		Type:         resourceType,
 		Tag:          tag,
@@ -399,15 +351,6 @@ func (h *KBSHandler) HandleSetResource(c *gin.Context) {
 	// Restore the request body for forwarding
 	c.Request.Body = io.NopCloser(bytes.NewReader(requestBody))
 
-	// Record the request
-	sessionID := ""
-	for _, cookie := range c.Request.Cookies() {
-		if cookie.Name == "kbs-session-id" {
-			sessionID = cookie.Value
-			break
-		}
-	}
-
 	// Parse AAInstanceInfo from request header
 	aaInstanceInfo, err := parseAAInstanceInfo(c)
 	if err != nil {
@@ -419,7 +362,6 @@ func (h *KBSHandler) HandleSetResource(c *gin.Context) {
 	// Create a record for this request
 	requestRecord := &models.ResourceRequest{
 		ClientIP:     getClientIP(c, aaInstanceInfo),
-		SessionID:    sessionID,
 		Repository:   repository,
 		Type:         resourceType,
 		Tag:          tag,
@@ -480,15 +422,6 @@ func (h *KBSHandler) HandleDeleteResource(c *gin.Context) {
 	resourceType := c.Param("type")
 	tag := c.Param("tag")
 
-	// Record the request
-	sessionID := ""
-	for _, cookie := range c.Request.Cookies() {
-		if cookie.Name == "kbs-session-id" {
-			sessionID = cookie.Value
-			break
-		}
-	}
-
 	// Parse AAInstanceInfo from request header
 	aaInstanceInfo, err := parseAAInstanceInfo(c)
 	if err != nil {
@@ -500,7 +433,6 @@ func (h *KBSHandler) HandleDeleteResource(c *gin.Context) {
 	// Create a record for this request
 	requestRecord := &models.ResourceRequest{
 		ClientIP:     getClientIP(c, aaInstanceInfo),
-		SessionID:    sessionID,
 		Repository:   repository,
 		Type:         resourceType,
 		Tag:          tag,

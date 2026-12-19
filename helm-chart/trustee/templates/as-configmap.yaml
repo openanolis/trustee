@@ -10,6 +10,7 @@ metadata:
 data:
   config.json: |
     {
+        "allow_sample_attestation": false,
         {{- if .Values.sharedStorage.enabled }}
         "storage_backend": {
           "storage_type": "mysql",

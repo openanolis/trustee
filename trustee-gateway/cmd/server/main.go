@@ -90,6 +90,8 @@ func main() {
 		router.Use(middleware.CORS(cfg.Server.CORS))
 	}
 
+	router.Use(middleware.AdminAuth(os.Getenv("TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY")))
+
 	// API routes
 	setupRoutes(router, kbsHandler, rvpsHandler, attestationServiceHandler, auditHandler, healthCheckHandler, p, aaInstanceHandler, credentialHandler)
 
