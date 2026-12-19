@@ -8,6 +8,7 @@ pub mod coco;
 pub mod backend;
 pub mod config;
 pub mod session;
+mod workload;
 
 pub use backend::AttestationService;
 

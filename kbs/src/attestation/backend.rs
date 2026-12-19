@@ -5,24 +5,24 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use actix_web::{HttpRequest, HttpResponse};
+use actix_web::{http::header, HttpRequest, HttpResponse};
 use anyhow::{anyhow, bail, Context};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use kbs_types::{Attestation, Challenge, Request, Tee, TeePubKey};
 use key_value_storage::{Storage, StorageProvider};
 use lazy_static::lazy_static;
-use log::{debug, info};
 use rand::{thread_rng, Rng};
 use semver::{BuildMetadata, Prerelease, Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::attestation::session::KBS_SESSION_ID;
+use crate::{config::WorkloadConfig, policy_engine::PolicyEngine, token::TokenVerifier};
 
 use super::{
     config::{AttestationConfig, AttestationServiceConfig},
-    session::{SessionMap, SessionStatus},
+    session::{SessionMap, SessionStatus, KBS_SESSION_ID},
+    workload::{WorkloadVerifier, PROFILE},
     Error, Result,
 };
 
@@ -50,12 +50,12 @@ pub type TeeEvidence = serde_json::Value;
 /// that represent the guest.
 #[derive(Serialize, Deserialize)]
 pub struct CompositeEvidence {
-    primary_evidence: TeeEvidence,
+    pub(super) primary_evidence: TeeEvidence,
     // The additional evidence is a map of Tee -> (TeeClass, TeeEvidence),
     // but we convert it to a string to avoid any inconsistencies
     // with serialization. The string in this struct is exactly
     // what is used to calculate the runtime data.
-    additional_evidence: String,
+    pub(super) additional_evidence: String,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +192,8 @@ pub struct AttestationService {
 
     /// Maximum session expiration time.
     timeout: i64,
+
+    workload: Option<Arc<WorkloadVerifier>>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -241,7 +243,21 @@ impl AttestationService {
             inner,
             timeout: config.timeout,
             session_map,
+            workload: None,
         })
+    }
+
+    pub(crate) fn with_workload(
+        mut self,
+        config: Option<&WorkloadConfig>,
+        tokens: &TokenVerifier,
+    ) -> Result<Self> {
+        if let Some(config) = config {
+            let verifier = WorkloadVerifier::new(config, tokens.clone())
+                .map_err(|source| Error::AttestationServiceInitialization { source })?;
+            self.workload = Some(Arc::new(verifier));
+        }
+        Ok(self)
     }
 
     pub async fn set_policy(&self, request: &[u8]) -> Result<()> {
@@ -323,13 +339,25 @@ impl AttestationService {
             );
         }
 
-        let challenge = self
+        let profile = request.extra_params.get("workload-profile");
+        if self.workload.is_some() {
+            if request.tee != Tee::Tdx || profile.and_then(|p| p.as_str()) != Some(PROFILE) {
+                bail!("workload mode requires TDX and the workload profile");
+            }
+        } else if profile.and_then(|p| p.as_str()) == Some(PROFILE) {
+            bail!("workload mode is not enabled");
+        }
+        let mut challenge = self
             .inner
             .generate_challenge(request.tee, request.extra_params.clone())
             .await
             .context("Attestation Service generate challenge failed")?;
 
-        let session = SessionStatus::auth(request, self.timeout, challenge);
+        let scope = self.workload.as_ref().map(|v| v.scope.clone());
+        if scope.is_some() {
+            challenge.extra_params = json!({"workload-profile": PROFILE});
+        }
+        let session = SessionStatus::auth(request, self.timeout, challenge, scope);
 
         let response = HttpResponse::Ok()
             .cookie(session.cookie())
@@ -357,6 +385,12 @@ impl AttestationService {
 
         let attestation: Attestation =
             serde_json::from_slice(attestation).context("deserialize Attestation")?;
+        if self.workload.is_none()
+            && (attestation.runtime_data["workload"]["profile"] == PROFILE
+                || attestation.runtime_data.get("workload-signature").is_some())
+        {
+            bail!("workload attestation is not enabled");
+        }
         let session_record = self
             .session_map
             .get(session_id)
@@ -365,17 +399,16 @@ impl AttestationService {
         let (tee, nonce) = {
             let session = &session_record.status;
 
-            debug!("Session ID {}", session.id());
-
-            if session.is_expired() {
-                bail!("session expired.");
+            if session.is_expired()
+                || session.workload().as_ref() != self.workload.as_ref().map(|v| &v.scope)
+            {
+                bail!("session expired or belongs to another mode");
             }
 
             if let SessionStatus::Attested { token, .. } = session {
-                debug!(
-                    "Session {} is already attested. Skip attestation and return the old token",
-                    session.id()
-                );
+                if self.workload.is_some() {
+                    bail!("workload challenge already used");
+                }
                 let body = serde_json::to_string(&json!({
                     "token": token,
                 }))
@@ -387,10 +420,6 @@ impl AttestationService {
                     .body(body));
             }
 
-            let attestation_str = serde_json::to_string_pretty(&attestation)
-                .context("Failed to serialize Attestation")?;
-            debug!("Attestation: {attestation_str}");
-
             (session.request().tee, session.challenge().nonce.to_string())
         };
 
@@ -400,7 +429,7 @@ impl AttestationService {
                 .context("failed to parse composite evidence")?;
         let mut evidence_to_verify: Vec<IndependentEvidence> = vec![];
 
-        let runtime_data: RuntimeData = serde_json::from_value(attestation.runtime_data)
+        let runtime_data = RuntimeData::deserialize(&attestation.runtime_data)
             .context("parse kbs protocol runtime data")?;
 
         if nonce != runtime_data.nonce {
@@ -412,11 +441,22 @@ impl AttestationService {
             "nonce": nonce,
         });
 
-        let primary_runtime_data = json!({
+        let mut primary_runtime_data = json!({
             "tee-pubkey": runtime_data.tee_pubkey,
             "nonce": nonce,
             "additional-evidence": composite_evidence.additional_evidence,
         });
+        if let Some(workload) = &self.workload {
+            if tee != Tee::Tdx {
+                bail!("workload mode requires TDX");
+            }
+            workload.verify_request(
+                &attestation.runtime_data,
+                &composite_evidence,
+                &mut primary_runtime_data,
+            )?;
+        }
+        let expected_runtime = self.workload.as_ref().map(|_| primary_runtime_data.clone());
 
         let mut primary_evidence = IndependentEvidence {
             tee,
@@ -454,14 +494,24 @@ impl AttestationService {
             .await
             .context("verify TEE evidence failed")?;
 
+        if let (Some(workload), Some(runtime)) = (&self.workload, expected_runtime) {
+            workload.verify_attestation(&token, &runtime).await?;
+        }
         let mut updated_session = session_record.status;
-        updated_session.attest(token.clone());
+        updated_session.attest(token);
         if !self
             .session_map
             .update(&updated_session, session_record.revision)
             .await?
         {
             bail!("KBS session changed concurrently; start a new authentication session")
+        }
+        // The EAR is internal session state. Exposing it here would also
+        // make it a portable credential for other relying parties.
+        if self.workload.is_some() {
+            return Ok(HttpResponse::Ok()
+                .cookie(updated_session.cookie())
+                .json(json!({})));
         }
         let SessionStatus::Attested { token, .. } = &updated_session else {
             unreachable!("attestation transition must produce an attested session")
@@ -490,10 +540,8 @@ impl AttestationService {
             .context("session not found")?
             .status;
 
-        info!("Cookie {} request to get resource", session.id());
-
-        if session.is_expired() {
-            bail!("The session is expired");
+        if session.is_expired() || session.workload().is_some() || self.workload.is_some() {
+            bail!("The session is expired or requires workload authorization");
         }
 
         let SessionStatus::Attested { token, .. } = session else {
@@ -502,7 +550,62 @@ impl AttestationService {
 
         Ok(token)
     }
+
+    /// A workload cookie is never interchangeable with a caller-supplied EAR.
+    /// Consume after authorization, before accessing the secret backend.
+    pub(crate) async fn authorize_workload(
+        &self,
+        request: &HttpRequest,
+        endpoint: &str,
+        policy: &PolicyEngine,
+    ) -> crate::Result<TeePubKey> {
+        let verifier = self.workload.as_ref().ok_or(crate::Error::PolicyDeny)?;
+        if request.headers().contains_key(header::AUTHORIZATION)
+            || request.headers().contains_key("Attestation")
+        {
+            return Err(crate::Error::PolicyDeny);
+        }
+        let cookie = request
+            .cookie(KBS_SESSION_ID)
+            .ok_or(crate::Error::TokenNotFound)?;
+        let record = self
+            .session_map
+            .get(cookie.value())
+            .await
+            .map_err(|_| crate::Error::TokenNotFound)?
+            .ok_or(crate::Error::TokenNotFound)?;
+        let SessionStatus::Attested {
+            workload: Some(scope),
+            token,
+            ..
+        } = &record.status
+        else {
+            return Err(crate::Error::PolicyDeny);
+        };
+        if record.status.is_expired() || *scope != verifier.scope {
+            return Err(crate::Error::PolicyDeny);
+        }
+        let claims = verifier.tokens.verify(token.clone()).await?;
+        let key = verifier
+            .recipient(&claims, endpoint)
+            .map_err(|_| crate::Error::PolicyDeny)?;
+        if !policy
+            .evaluate_workload(endpoint, &serde_json::to_string(&claims)?)
+            .await?
+            || !self
+                .session_map
+                .consume(&record)
+                .await
+                .map_err(|_| crate::Error::PolicyDeny)?
+        {
+            return Err(crate::Error::PolicyDeny);
+        }
+        Ok(key)
+    }
 }
+
+#[cfg(test)]
+mod workload_tests;
 
 #[cfg(test)]
 mod tests {

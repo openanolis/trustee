@@ -2,7 +2,7 @@
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::policy_engine::{KbsPolicyEngineError, PolicyEngineInterface};
+use crate::policy_engine::{Decision, KbsPolicyEngineError, PolicyEngineInterface};
 use async_trait::async_trait;
 use base64::Engine;
 use key_value_storage::{PutCondition, PutOptions, Storage};
@@ -26,6 +26,7 @@ fn evaluate_policy(
     policy_content: String,
     resource_path: &str,
     input_claims: &str,
+    decision: Decision,
 ) -> Result<bool, KbsPolicyEngineError> {
     let mut engine = regorus::Engine::new();
     engine.set_rego_v0(true);
@@ -42,9 +43,22 @@ fn evaluate_policy(
     engine
         .set_input_json(input_claims)
         .map_err(|_| KbsPolicyEngineError::InputError)?;
-    engine
-        .eval_bool_query("data.policy.allow".to_string(), false)
-        .map_err(Into::into)
+    match decision {
+        Decision::Allow => engine
+            .eval_bool_query("data.policy.allow".to_string(), false)
+            .map_err(Into::into),
+        #[cfg(feature = "as")]
+        Decision::WorkloadAllow => {
+            // Only an explicit true authorizes. Never fall back to a VM-wide allow.
+            let results = engine.eval_query("data.policy.workload_allow".into(), false)?;
+            let [row] = results.result.as_slice() else {
+                return Ok(false);
+            };
+            Ok(
+                matches!(row.expressions.as_slice(), [expr] if expr.value == regorus::Value::Bool(true)),
+            )
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -71,9 +85,10 @@ impl PolicyEngineInterface for Opa {
         &self,
         resource_path: &str,
         input_claims: &str,
+        decision: Decision,
     ) -> Result<bool, KbsPolicyEngineError> {
         let policy_content = tokio::fs::read_to_string(&self.policy_path).await?;
-        evaluate_policy(policy_content, resource_path, input_claims)
+        evaluate_policy(policy_content, resource_path, input_claims, decision)
     }
 
     async fn set_policy(&mut self, policy: &str) -> Result<(), KbsPolicyEngineError> {
@@ -133,10 +148,11 @@ impl PolicyEngineInterface for OpaShared {
         &self,
         resource_path: &str,
         input_claims: &str,
+        decision: Decision,
     ) -> Result<bool, KbsPolicyEngineError> {
         let policy = String::from_utf8(self.policy_bytes().await?)
             .map_err(|_| KbsPolicyEngineError::PolicyLoadError)?;
-        evaluate_policy(policy, resource_path, input_claims)
+        evaluate_policy(policy, resource_path, input_claims, decision)
     }
 
     async fn set_policy(&mut self, policy: &str) -> Result<(), KbsPolicyEngineError> {
@@ -256,9 +272,100 @@ mod tests {
         let policy = include_str!("default_policy.rego").to_owned();
 
         assert_eq!(
-            evaluate_policy(policy, "resource/test/key/example", &input).unwrap(),
+            evaluate_policy(policy, "resource/test/key/example", &input, Decision::Allow).unwrap(),
             expected
         );
+    }
+
+    #[cfg(feature = "as")]
+    #[test]
+    fn workload_policy_requires_platform_and_exact_grant() {
+        use serde_json::json;
+        let template = include_str!("../../../../policy/tdx_workload.rego");
+        let path = "resource/demo/key/a";
+        let grant = json!({"id": "pay", "uid": 21001, "exe_sha256": "ab".repeat(32)});
+        let mut workload = grant.clone();
+        workload["profile"] = json!("tdx-workload-v1");
+        workload["resource"] = json!(path);
+        let claims = json!({"submods": {"cpu0": {
+            "ear.appraisal-policy-id": "default",
+            "ear.status": "affirming",
+            "ear.trustworthiness-vector": {
+                "hardware": 2, "configuration": 2, "executables": 3, "file-system": 2
+            },
+            "ear.veraison.annotated-evidence": {
+                "tdx": {
+                    "quote": {"header": {"tee_type": "81000000"}},
+                    "tcb_verification": {"tcb_status_code": 0, "collateral_expired": false}
+                },
+                "runtime_data_claims": {"workload": workload}
+            }
+        }}});
+        let policy = template.replace(
+            "grants := {}",
+            &format!("grants := {}", json!({(path): grant})),
+        );
+        let check = |text: &str, resource, input: &serde_json::Value, decision| {
+            evaluate_policy(text.into(), resource, &input.to_string(), decision).unwrap()
+        };
+        let allows = |data: &serde_json::Value| check(&policy, path, data, Decision::WorkloadAllow);
+        assert!(!check(template, path, &claims, Decision::WorkloadAllow));
+        assert!(!check(&policy, path, &claims, Decision::Allow));
+        assert!(allows(&claims));
+        assert!(!check(
+            &policy,
+            "resource/demo/key/b",
+            &claims,
+            Decision::WorkloadAllow
+        ));
+        for (field, value) in [
+            ("id", json!("billing")),
+            ("uid", json!(21002)),
+            ("exe_sha256", json!("cd".repeat(32))),
+            ("resource", json!("resource/demo/key/b")),
+            ("profile", json!(null)),
+        ] {
+            let mut changed = claims.clone();
+            changed["submods"]["cpu0"]["ear.veraison.annotated-evidence"]["runtime_data_claims"]
+                ["workload"][field] = value;
+            assert!(!allows(&changed), "{field}");
+        }
+        for (field, value) in [
+            ("tcb_status_code", json!(0xA002)),
+            ("collateral_expired", json!(true)),
+            ("collateral_expired", json!(null)),
+        ] {
+            let mut changed = claims.clone();
+            changed["submods"]["cpu0"]["ear.veraison.annotated-evidence"]["tdx"]
+                ["tcb_verification"][field] = value;
+            assert!(!allows(&changed), "{field}");
+        }
+        let mut changed = claims.clone();
+        changed["submods"]["cpu0"]["ear.trustworthiness-vector"]["file-system"] = json!(35);
+        assert!(!allows(&changed));
+    }
+
+    #[cfg(feature = "as")]
+    #[test]
+    fn workload_decision_never_falls_back_to_vm_policy() {
+        let evaluate = |policy: &str| {
+            evaluate_policy(
+                policy.into(),
+                "resource/a/key/1",
+                "{}",
+                Decision::WorkloadAllow,
+            )
+            .unwrap()
+        };
+        assert!(!evaluate(include_str!("default_policy.rego")));
+        assert!(!evaluate("package policy\nallow := true"));
+        assert!(!evaluate(
+            "package policy\nallow := true\nworkload_allow := false"
+        ));
+        assert!(!evaluate("package policy\nworkload_allow := \"true\""));
+        assert!(evaluate(
+            "package policy\nallow := false\nworkload_allow := true"
+        ));
     }
 
     #[test]
@@ -291,7 +398,13 @@ mod tests {
         });
         let allowed = |path: &str, cpu: &serde_json::Value| {
             let input = json!({"submods": {"cpu0": cpu}}).to_string();
-            evaluate_policy(include_str!("default_policy.rego").to_owned(), path, &input).unwrap()
+            evaluate_policy(
+                include_str!("default_policy.rego").to_owned(),
+                path,
+                &input,
+                Decision::Allow,
+            )
+            .unwrap()
         };
         let path = "resource/test/key/example";
         assert!(allowed(path, &cpu));
@@ -402,7 +515,11 @@ mod tests {
         let second = OpaShared::new(storage).await.unwrap();
         assert_eq!(second.get_policy().await.unwrap(), encoded);
         assert!(second
-            .evaluate("my_repo/Alice/key", &dummy_input("Alice", 1, 2, 3))
+            .evaluate(
+                "my_repo/Alice/key",
+                &dummy_input("Alice", 1, 2, 3),
+                Decision::Allow
+            )
             .await
             .unwrap());
     }
@@ -476,7 +593,11 @@ mod tests {
         set_policy_from_file(&mut opa, policy_path).await.unwrap();
 
         let res = opa
-            .evaluate(resource_path, &dummy_input(input_name, input_svn, 2, 3))
+            .evaluate(
+                resource_path,
+                &dummy_input(input_name, input_svn, 2, 3),
+                Decision::Allow,
+            )
             .await;
 
         if let Ok(actual) = res {

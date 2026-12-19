@@ -18,6 +18,13 @@ pub use error::*;
 
 pub const DEFAULT_POLICY_PATH: &str = "/opt/confidential-containers/kbs/policy.rego";
 
+#[derive(Clone, Copy)]
+pub(crate) enum Decision {
+    Allow,
+    #[cfg(feature = "as")]
+    WorkloadAllow,
+}
+
 /// Resource policy engine interface
 ///
 /// TODO: Use a better authentication and authorization policy
@@ -31,7 +38,12 @@ pub(crate) trait PolicyEngineInterface: Send + Sync {
     /// return value:
     /// (decide_result)
     /// decide_result: Boolean value to present whether the evaluate is passed or not.
-    async fn evaluate(&self, request_path: &str, input_claims: &str) -> Result<bool>;
+    async fn evaluate(
+        &self,
+        request_path: &str,
+        input_claims: &str,
+        decision: Decision,
+    ) -> Result<bool>;
 
     /// Set policy (Base64 encode)
     async fn set_policy(&mut self, policy: &str) -> Result<()>;
@@ -74,7 +86,16 @@ impl PolicyEngine {
         self.0
             .lock()
             .await
-            .evaluate(request_path, input_claims)
+            .evaluate(request_path, input_claims, Decision::Allow)
+            .await
+    }
+
+    #[cfg(feature = "as")]
+    pub(crate) async fn evaluate_workload(&self, path: &str, claims: &str) -> Result<bool> {
+        self.0
+            .lock()
+            .await
+            .evaluate(path, claims, Decision::WorkloadAllow)
             .await
     }
 
