@@ -277,12 +277,8 @@ mod tests {
     ];
 
     #[cfg(feature = "policy-rvps")]
-    #[tokio::test]
-    async fn csv_ear_requires_one_enrolled_identity_and_configuration() {
-        use crate::rvps::builtin::BuiltinRvps;
-        use reference_value_provider_service::{storage::ReferenceValueStorageConfig, Config};
-
-        let profile = json!({
+    fn csv_profile() -> serde_json::Value {
+        json!({
             "vm_id": "01".repeat(16), "vm_version": "02".repeat(16),
             "serial_number": "device-a", "cek_body_sha256": "03".repeat(32),
             "user_pubkey_digest": "04".repeat(32),
@@ -291,12 +287,21 @@ mod tests {
                 "csv3": 1, "asid_reuse": 0, "hsk_version": 1, "cek_version": 2,
                 "api_major": 1, "api_minor": 4
             }
-        });
+        })
+    }
+
+    #[cfg(feature = "policy-rvps")]
+    #[tokio::test]
+    async fn csv_ear_requires_one_enrolled_identity_and_configuration() {
+        use crate::rvps::builtin::BuiltinRvps;
+        use reference_value_provider_service::{storage::ReferenceValueStorageConfig, Config};
+
+        let profile = csv_profile();
         let mut csv = profile.clone();
         csv["version"] = json!("2");
-        csv["uefi_event_logs"] = json!([{
-            "type_name": "EV_IPL", "details": {"string": "kernel_cmdline"},
-            "digests": [{"alg": "SM-3", "digest": "cmdline"}]
+        csv["verified_boot"] = json!([{
+            "component": "kernel_cmdline",
+            "digests": [{"alg": "SM3", "digest": "cmdline"}]
         }]);
         csv["verified_aael"] = json!([{
             "details": {"data": {"domain": "file", "operation": "/etc/test", "content": "digest"}}
@@ -369,7 +374,7 @@ mod tests {
             for (case, csv, profiles, expected) in &cases {
                 let claims = json!({"csv": csv});
                 let mut references = json!({
-                    "measurement.kernel_cmdline.SM-3": ["cmdline"],
+                    "measurement.kernel_cmdline.SM3": ["cmdline"],
                     "aael.csv.required_etc_files": ["/etc/test"],
                     "measurement.file./etc/test": ["digest"]
                 });
@@ -402,6 +407,380 @@ mod tests {
                         Some(&json!(value)),
                         "{template}: {case}: {dimension}"
                     );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "policy-rvps")]
+    mod measured_boot {
+        use super::*;
+        use serde_json::Value;
+
+        const APPROVED: [u8; 4] = [2, 2, 3, 2];
+        const INVALID_TPM_IMAGES: [u8; 4] = [2, 36, 33, 2];
+        const INVALID_CMDLINE: [u8; 4] = [2, 36, 3, 2];
+        const COMPONENTS: [&str; 5] = ["shim", "grub", "kernel", "initrd", "kernel_cmdline"];
+
+        fn references(tee: &str, algorithm: &str) -> Value {
+            let mut values = json!({
+                "measurement.file./etc/boot.conf": ["config"],
+                "measurement.file./bin/app": ["binary"],
+                (format!("aael.{tee}.required_files")): ["/etc/boot.conf", "/bin/app"],
+                (format!("aael.{tee}.required_bin_files")): ["/bin/app"],
+                (format!("aael.{tee}.required_etc_files")): ["/etc/boot.conf"]
+            });
+            for name in COMPONENTS {
+                values[format!("measurement.{name}.{algorithm}")] = json!([name]);
+            }
+            values
+        }
+
+        fn file_events() -> Value {
+            json!([
+                {"details": {"data": {"domain": "file", "operation": "/etc/boot.conf", "content": "config"}}},
+                {"details": {"data": {"domain": "file", "operation": "/bin/app", "content": "binary"}}}
+            ])
+        }
+
+        struct Appraisal {
+            tee: &'static str,
+            template: &'static str,
+            opa: OPA,
+            _dir: tempfile::TempDir,
+        }
+
+        impl Appraisal {
+            fn new(tee: &'static str, template: &'static str, policy: &str) -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let opa = OPA::new(
+                    dir.path().to_path_buf(),
+                    policy,
+                    "default.rego",
+                    DEFAULT_ARTIFACT_SERVER_ADDRESS,
+                )
+                .unwrap();
+                Self {
+                    tee,
+                    template,
+                    opa,
+                    _dir: dir,
+                }
+            }
+
+            async fn check(&self, case: &str, claims: &Value, refs: &Value, expected: [u8; 4]) {
+                let dimensions = ["hardware", "configuration", "executables", "file_system"];
+                let result = self
+                    .opa
+                    .evaluate(
+                        &json!({(self.tee): claims}).to_string(),
+                        "default",
+                        dimensions.map(str::to_owned).to_vec(),
+                        crate::rvps::test_resolver(serde_json::from_value(refs.clone()).unwrap()),
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("{} {} {case}: {e}", self.template, self.tee));
+                for (dimension, value) in dimensions.into_iter().zip(expected) {
+                    assert_eq!(
+                        result.rules_result.get(dimension),
+                        Some(&json!(value)),
+                        "{} {} {case}: {dimension}",
+                        self.template,
+                        self.tee
+                    );
+                }
+            }
+        }
+
+        fn tpm_bank(algorithm: &str) -> Value {
+            json!({
+                "algorithm": algorithm,
+                "pcrs": {"4": ["shim", "grub"], "8": ["linux", "kernel_cmdline"], "9": ["kernel", "initrd"]},
+                "kernel_cmdline_digest": "kernel_cmdline"
+            })
+        }
+
+        #[tokio::test]
+        async fn tpm_ear_requires_registrar_binding_and_verified_measurements() {
+            for (tee, alg) in [("hygontpm", "SM-3"), ("tpm", "SHA-256")] {
+                let refs = references(tee, alg);
+                let claims = json!({
+                    "registrar_verified": true,
+                    "verified_boot": [tpm_bank(alg)],
+                    "verified_aael": file_events()
+                });
+                for (template, policy) in EAR_POLICIES {
+                    let ear = Appraisal::new(tee, template, policy);
+                    ear.check("authenticated registrar", &claims, &refs, APPROVED)
+                        .await;
+
+                    // HTTP opt-in permits an explicitly labelled binding, without a TLS claim.
+                    let mut http = claims.clone();
+                    http.as_object_mut().unwrap().remove("registrar_verified");
+                    http["registrar_binding"] = json!("insecure-http");
+                    ear.check("HTTP opt-in", &http, &refs, APPROVED).await;
+                    http["registrar_binding"] = json!("http");
+                    ear.check("unknown binding", &http, &refs, [97, 2, 3, 2])
+                        .await;
+
+                    let mut raw = json!({
+                        "keylime_agent_uuid": "guest", "uefi_event_logs": [tpm_bank(alg)],
+                        "kernel_cmdline": "kernel_cmdline", "aa_eventlog": file_events()
+                    });
+                    for name in COMPONENTS {
+                        raw[format!("measurement.{name}.{alg}")] = json!(name);
+                    }
+                    ear.check("unregistered", &raw, &refs, [97, 36, 33, 35])
+                        .await;
+                    raw["registrar_verified"] = json!(true);
+                    ear.check("forged raw logs", &raw, &refs, [2, 36, 33, 35])
+                        .await;
+
+                    let mut missing = claims.clone();
+                    missing["verified_aael"].as_array_mut().unwrap().pop();
+                    let rpm_files = tee == "tpm" && template == "rpm";
+                    let expected = if rpm_files {
+                        [2, 2, 33, 35]
+                    } else {
+                        [2, 2, 3, 35]
+                    };
+                    ear.check("missing required file", &missing, &refs, expected)
+                        .await;
+                    let mut extra = claims.clone();
+                    extra["verified_aael"].as_array_mut().unwrap().push(json!({
+                        "details": {"data": {"domain": "file", "operation": "/bin/extra", "content": "binary"}}
+                    }));
+                    let expected = if rpm_files {
+                        [2, 36, 33, 35]
+                    } else {
+                        [2, 2, 3, 35]
+                    };
+                    ear.check("unenrolled extra file", &extra, &refs, expected)
+                        .await;
+                    let mut changed = claims.clone();
+                    changed["verified_aael"][0]["details"]["data"]["content"] = json!("changed");
+                    ear.check("wrong file digest", &changed, &refs, expected)
+                        .await;
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn tpm_extra_boot_events_require_an_exact_approved_layout() {
+            for (template, policy) in EAR_POLICIES {
+                if template == "rpm" {
+                    continue;
+                }
+                let ear = Appraisal::new("tpm", template, policy);
+                let mut bank = tpm_bank("SHA-256");
+                bank["pcrs"]["4"] = json!(["efi", "action", "separator", "shim", "grub"]);
+                bank["pcrs"]["9"] = json!(["grub.cfg", "grubenv", "kernel", "initrd"]);
+                let claims = json!({
+                    "registrar_verified": true, "verified_boot": [bank], "verified_aael": file_events()
+                });
+                let mut refs = references("tpm", "SHA-256");
+                let key = "tpm.boot_profiles.SHA-256";
+                ear.check("unknown layout", &claims, &refs, INVALID_TPM_IMAGES)
+                    .await;
+                refs[key] = json!([{
+                    "pcr4": bank["pcrs"]["4"], "shim_index": 3,
+                    "pcr9": bank["pcrs"]["9"], "kernel_index": 2,
+                }]);
+                ear.check("enrolled layout", &claims, &refs, APPROVED).await;
+                for (name, value) in [
+                    ("kernel_index", json!(5)),
+                    ("shim_index", json!(1)),
+                    (
+                        "pcr4",
+                        json!(["other", "action", "separator", "shim", "grub"]),
+                    ),
+                    ("pcr9", json!(["grubenv", "grub.cfg", "kernel", "initrd"])),
+                ] {
+                    let mut wrong = refs.clone();
+                    wrong[key][0][name] = value;
+                    ear.check(name, &claims, &wrong, INVALID_TPM_IMAGES).await;
+                }
+                refs["measurement.kernel.SHA-256"] = json!(["other"]);
+                ear.check("unapproved kernel", &claims, &refs, INVALID_TPM_IMAGES)
+                    .await;
+            }
+        }
+
+        #[tokio::test]
+        async fn tpm_ear_uses_one_approved_bank_and_ordered_pcr_streams() {
+            for (tee, alg) in [("hygontpm", "SM-3"), ("tpm", "SHA-256"), ("tpm", "SHA-1")] {
+                let refs = references(tee, alg);
+                let bank = tpm_bank(alg);
+                let claims = json!({
+                    "registrar_verified": true, "verified_boot": [bank], "verified_aael": file_events()
+                });
+                for (template, policy) in EAR_POLICIES {
+                    let ear = Appraisal::new(tee, template, policy);
+                    if tee == "tpm" && template == "rpm" {
+                        // The RPM challenge template measures binaries and configuration via AAEL.
+                        let mut files_only = claims.clone();
+                        files_only.as_object_mut().unwrap().remove("verified_boot");
+                        ear.check("AAEL only", &files_only, &refs, APPROVED).await;
+                        continue;
+                    }
+                    ear.check(alg, &claims, &refs, APPROVED).await;
+                    let prefix = json!(["action", "separator", "shim", "grub"]);
+                    for (path, value, expected) in [
+                        ("/pcrs/4", prefix, APPROVED),
+                        ("/pcrs/4", json!(["shim"]), INVALID_TPM_IMAGES),
+                        (
+                            "/pcrs/4",
+                            json!(["extra", "shim", "grub"]),
+                            INVALID_TPM_IMAGES,
+                        ),
+                        ("/pcrs/9", json!(["kernel"]), INVALID_TPM_IMAGES),
+                        (
+                            "/pcrs/9",
+                            json!(["kernel", "initrd", "extra"]),
+                            INVALID_TPM_IMAGES,
+                        ),
+                        ("/pcrs/9", json!(["initrd", "kernel"]), INVALID_TPM_IMAGES),
+                        ("/pcrs/9/0", json!("changed"), INVALID_TPM_IMAGES),
+                        ("/pcrs/8", json!(["linux"]), INVALID_CMDLINE),
+                        ("/kernel_cmdline_digest", json!("linux"), INVALID_CMDLINE),
+                    ] {
+                        let case = format!("{alg} {path} = {value}");
+                        let mut changed = claims.clone();
+                        *changed["verified_boot"][0].pointer_mut(path).unwrap() = value;
+                        ear.check(&case, &changed, &refs, expected).await;
+                    }
+                    let mut missing = refs.clone();
+                    missing
+                        .as_object_mut()
+                        .unwrap()
+                        .remove(&format!("measurement.kernel.{alg}"));
+                    ear.check(
+                        "missing image reference",
+                        &claims,
+                        &missing,
+                        INVALID_TPM_IMAGES,
+                    )
+                    .await;
+
+                    let other = if tee == "tpm" { "SM-3" } else { "SHA-256" };
+                    let mut wrong = claims.clone();
+                    wrong["verified_boot"] = json!([tpm_bank(other)]);
+                    ear.check(
+                        "wrong platform bank",
+                        &wrong,
+                        &references(tee, other),
+                        INVALID_TPM_IMAGES,
+                    )
+                    .await;
+                    if alg == "SHA-256" {
+                        let mut split = claims.clone();
+                        split["verified_boot"] = json!([bank, tpm_bank("SHA-1")]);
+                        let mut split_refs = refs.clone();
+                        split_refs
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("measurement.kernel_cmdline.SHA-256");
+                        split_refs["measurement.kernel_cmdline.SHA-1"] = json!(["kernel_cmdline"]);
+                        ear.check(
+                            "images and cmdline in different banks",
+                            &split,
+                            &split_refs,
+                            INVALID_CMDLINE,
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn tdx_and_csv_ear_require_replayed_boot_components() {
+            for (tee, alg) in [("tdx", "SHA-384"), ("csv", "SM3")] {
+                let mut refs = references(tee, alg);
+                let mut claims = if tee == "tdx" {
+                    refs["tdx.xfam"] = json!(["approved"]);
+                    json!({"quote": {
+                        "header": {"tee_type": "81000000", "vendor_id": "939a7233f79c4ca9940a0db3957f0607"},
+                        "body": {"td_attributes": "0000000000000000", "xfam": "approved"}
+                    }})
+                } else {
+                    refs["csv.profiles"] = json!([csv_profile()]);
+                    refs["csv.measurement"] = json!(["launch"]);
+                    let mut csv = csv_profile();
+                    csv["version"] = json!("2");
+                    csv["measure"] = json!("launch");
+                    csv
+                };
+                claims["verified_boot"] = json!(COMPONENTS.map(|component| json!({
+                    "component": component,
+                    "digests": [{"alg": alg, "digest": component}]
+                })));
+                claims["verified_aael"] = file_events();
+                for (template, policy) in EAR_POLICIES {
+                    let ear = Appraisal::new(tee, template, policy);
+                    ear.check("complete boot", &claims, &refs, APPROVED).await;
+
+                    let mut raw = claims.clone();
+                    let mut events = raw
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("verified_boot")
+                        .unwrap();
+                    for (event, name) in events.as_array_mut().unwrap().iter_mut().zip(COMPONENTS) {
+                        if matches!(name, "shim" | "grub") {
+                            event["type_name"] = json!("EV_EFI_BOOT_SERVICES_APPLICATION");
+                            event["details"] =
+                                json!({"device_paths": [format!("File({name}.efi)")]});
+                        } else {
+                            event["type_name"] = json!("EV_IPL");
+                            event["details"] = json!({"string": match name {
+                                "kernel" => "Linux Kernel",
+                                "initrd" => "Linux Initrd",
+                                _ => "kernel_cmdline root=/dev/vda"
+                            }});
+                        }
+                    }
+                    raw["uefi_event_logs"] = events;
+                    // RPM uses AAEL for configuration on both TEEs and for TDX binaries.
+                    let rpm = template == "rpm";
+                    let expected = match (rpm, tee) {
+                        (true, "tdx") => APPROVED,
+                        (true, "csv") => [2, 2, 33, 2],
+                        _ => [2, 36, 33, 2],
+                    };
+                    ear.check("raw boot log only", &raw, &refs, expected).await;
+                    let mut no_files = claims.clone();
+                    no_files.as_object_mut().unwrap().remove("verified_aael");
+                    let expected = if rpm { [2, 36, 33, 35] } else { [2, 2, 3, 35] };
+                    ear.check("no verified files", &no_files, &refs, expected)
+                        .await;
+                    if tee == "tdx" {
+                        let mut debug = claims.clone();
+                        debug["quote"]["body"]["td_attributes"] = json!("0100000000000000");
+                        ear.check("debug TD", &debug, &refs, [2, 36, 3, 2]).await;
+                        if rpm {
+                            continue;
+                        }
+                    } else {
+                        let mut changed = claims.clone();
+                        changed["measure"] = json!("changed");
+                        ear.check("wrong launch measurement", &changed, &refs, [2, 2, 33, 2])
+                            .await;
+                    }
+                    let mut bad_kernel = claims.clone();
+                    bad_kernel["verified_boot"][2]["digests"][0]["digest"] = json!("changed");
+                    ear.check("wrong kernel", &bad_kernel, &refs, [2, 2, 33, 2])
+                        .await;
+                    let mut missing = claims.clone();
+                    missing["verified_boot"].as_array_mut().unwrap().remove(3);
+                    ear.check("missing initrd", &missing, &refs, [2, 2, 33, 2])
+                        .await;
+                    if !rpm {
+                        let mut changed = claims.clone();
+                        changed["verified_boot"][4]["digests"][0]["digest"] = json!("changed");
+                        ear.check("wrong command line", &changed, &refs, INVALID_CMDLINE)
+                            .await;
+                    }
                 }
             }
         }
