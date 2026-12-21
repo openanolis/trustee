@@ -2604,20 +2604,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "eventlog-rs"
-version = "0.1.8"
-source = "git+https://github.com/inclavare-containers/eventlog-rs.git?rev=bc342f0534f2e2ef3a9c4a34a4838b88fdf81725#bc342f0534f2e2ef3a9c4a34a4838b88fdf81725"
-dependencies = [
- "anyhow",
- "byteorder",
- "env_logger",
- "hex",
- "lazy_static",
- "log",
- "sha2",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8234,7 +8220,6 @@ dependencies = [
  "dcap-qvl",
  "ear",
  "eventlog",
- "eventlog-rs",
  "getrandom 0.2.17",
  "hex",
  "intel-tee-quote-verification-rs",

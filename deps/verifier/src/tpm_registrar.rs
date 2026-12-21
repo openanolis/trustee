@@ -50,6 +50,7 @@ use web_time::Instant;
 pub const DEFAULT_KEYLIME_REGISTRAR_URL: &str = "https://127.0.0.1:8991";
 const DEFAULT_CACHE_TTL_SECS: u64 = 120;
 const CACHE_TTL_ENV: &str = "KEYLIME_REGISTRAR_CACHE_TTL_SECS";
+const ALLOW_HTTP_ENV: &str = "TRUSTEE_TPM_ALLOW_INSECURE_HTTP_REGISTRAR";
 const REGISTRAR_CA_CERT_ENV: &str = "KEYLIME_REGISTRAR_CA_CERT";
 
 /// Resolve the registrar base URL from `KEYLIME_REGISTRAR_URL`, falling back to
@@ -76,6 +77,40 @@ fn cache_ttl() -> Duration {
 struct RegistrarClient {
     http: Client,
     authenticated: bool,
+    allow_http: bool,
+}
+
+// Only the authenticated mode may make the existing registrar_verified claim.
+// This prevents legacy policies from mistaking a plaintext lookup for TLS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegistrarTrust {
+    Unverified,
+    Authenticated,
+    InsecureHttp,
+}
+
+impl RegistrarTrust {
+    pub(crate) fn annotate(self, claims: &mut Value) {
+        match self {
+            Self::Authenticated => claims["registrar_verified"] = Value::Bool(true),
+            Self::InsecureHttp => claims["registrar_binding"] = Value::from("insecure-http"),
+            Self::Unverified => (),
+        }
+    }
+}
+
+impl RegistrarClient {
+    fn trust(&self, registrar: &str) -> Result<RegistrarTrust> {
+        let url = Url::parse(registrar).context("Invalid Keylime registrar URL")?;
+        if self.authenticated {
+            anyhow::ensure!(url.scheme() == "https", "Registrar CA requires HTTPS");
+            return Ok(RegistrarTrust::Authenticated);
+        }
+        if self.allow_http && url.scheme() == "http" {
+            return Ok(RegistrarTrust::InsecureHttp);
+        }
+        Ok(RegistrarTrust::Unverified)
+    }
 }
 
 /// Set KEYLIME_REGISTRAR_CA_CERT to an operator-trusted PEM CA file to
@@ -85,16 +120,20 @@ fn http_client() -> Result<&'static RegistrarClient> {
     static CLIENT: OnceLock<Result<RegistrarClient, String>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            make_client(std::env::var_os(REGISTRAR_CA_CERT_ENV).as_deref())
-                .map_err(|error| error.to_string())
+            make_client(
+                std::env::var_os(REGISTRAR_CA_CERT_ENV).as_deref(),
+                std::env::var(ALLOW_HTTP_ENV).as_deref() == Ok("true"),
+            )
+            .map_err(|error| error.to_string())
         })
         .as_ref()
         .map_err(|error| anyhow!("{error}"))
 }
 
-fn make_client(ca_path: Option<&std::ffi::OsStr>) -> Result<RegistrarClient> {
+fn make_client(ca_path: Option<&std::ffi::OsStr>, allow_http: bool) -> Result<RegistrarClient> {
     let mut builder = Client::builder().pool_idle_timeout(Duration::from_secs(90));
     let authenticated = ca_path.is_some();
+    let allow_http = allow_http && !authenticated;
     if let Some(path) = ca_path {
         let pem = std::fs::read(path).context("Read Keylime registrar CA certificate")?;
         let certs = Certificate::from_pem_bundle(&pem).context("Parse Keylime registrar CA")?;
@@ -104,12 +143,17 @@ fn make_client(ca_path: Option<&std::ffi::OsStr>) -> Result<RegistrarClient> {
             .https_only(true)
             .redirect(Policy::none());
     } else {
+        if allow_http {
+            log::warn!("{ALLOW_HTTP_ENV} enabled: plaintext Keylime registration is accepted for TPM appraisal. Use only on isolated test networks.");
+            builder = builder.redirect(Policy::none());
+        }
         builder = builder.danger_accept_invalid_certs(true);
     }
     let http = builder.build().context("Build Keylime registrar client")?;
     Ok(RegistrarClient {
         http,
         authenticated,
+        allow_http,
     })
 }
 
@@ -172,8 +216,9 @@ pub async fn get_agent_results(registrar: &str, uuid: &str) -> Result<Value> {
 pub(crate) async fn get_agent_results_with_trust(
     registrar: &str,
     uuid: &str,
-) -> Result<(Value, bool)> {
+) -> Result<(Value, RegistrarTrust)> {
     let client = http_client()?;
+    let trust = client.trust(registrar)?;
     let ttl = cache_ttl();
     // Keylime canonicalizes configured UUIDs with `Uuid::to_string()` before
     // registration. Match that behavior so uppercase UUIDs from older evidence
@@ -182,7 +227,7 @@ pub(crate) async fn get_agent_results_with_trust(
     let key = format!("{registrar}|{uuid}");
 
     if let Some(results) = cached(results_cache(), &key, ttl) {
-        return Ok((results, client.authenticated));
+        return Ok((results, trust));
     }
 
     let version = get_version(&client.http, registrar, ttl).await?;
@@ -205,7 +250,7 @@ pub(crate) async fn get_agent_results_with_trust(
         .clone();
 
     store(results_cache(), key, results.clone());
-    Ok((results, client.authenticated))
+    Ok((results, trust))
 }
 
 async fn get_version(client: &Client, registrar: &str, ttl: Duration) -> Result<String> {
@@ -240,7 +285,7 @@ async fn get_version(client: &Client, registrar: &str, ttl: Duration) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_agent_id, make_client};
+    use super::{canonical_agent_id, make_client, RegistrarTrust};
 
     #[test]
     fn canonical_agent_id_normalizes_uuid_case() {
@@ -257,13 +302,39 @@ mod tests {
 
     #[test]
     fn legacy_registrar_client_does_not_authenticate_identity() {
-        assert!(!make_client(None).unwrap().authenticated);
+        let client = make_client(None, false).unwrap();
+        for scheme in ["http", "https"] {
+            assert_eq!(
+                client.trust(&format!("{scheme}://localhost")).unwrap(),
+                RegistrarTrust::Unverified
+            );
+        }
+    }
+
+    #[test]
+    fn plaintext_opt_in_is_explicit_and_cannot_assert_tls_identity() {
+        let client = make_client(None, true).unwrap();
+        assert_eq!(
+            client.trust("https://localhost").unwrap(),
+            RegistrarTrust::Unverified
+        );
+        let trust = client.trust("http://localhost").unwrap();
+        assert_eq!(trust, RegistrarTrust::InsecureHttp);
+        let mut claims = serde_json::json!({});
+        trust.annotate(&mut claims);
+        assert_eq!(
+            claims,
+            serde_json::json!({"registrar_binding":"insecure-http"})
+        );
+        let mut strict = serde_json::json!({});
+        RegistrarTrust::Authenticated.annotate(&mut strict);
+        assert_eq!(strict, serde_json::json!({"registrar_verified":true}));
     }
 
     #[test]
     fn unreadable_registrar_ca_does_not_fall_back_to_legacy_client() {
         let invalid_path = std::ffi::OsStr::new("");
-        let result = make_client(Some(invalid_path));
+        let result = make_client(Some(invalid_path), true);
         assert!(result.is_err());
     }
 }
