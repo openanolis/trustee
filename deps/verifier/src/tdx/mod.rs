@@ -407,29 +407,41 @@ mod tests {
             std::fs::read("./test_data/tdx_collateral.json").expect("read collateral");
         let collateral: serde_json::Value =
             serde_json::from_slice(&collateral_json).expect("parse collateral");
-        let result = Tdx::default()
-            .evaluate_with_collateral(
-                json!({ "quote": quote_b64 }),
-                &ReportData::NotProvided,
-                &InitDataHash::NotProvided,
-                &collateral,
+        // The fixture PCK CRL covers 2026-11-04 through 2026-12-04.
+        const VALID: u64 = 1_793_836_800; // 2026-11-05 UTC
+        const EXPIRED: u64 = 1_797_811_200; // 2026-12-21 UTC
+        let verifier = Tdx::default();
+        let evaluate = |at, evidence| {
+            verify::FIXTURE_TIME.scope(
+                at,
+                verifier.evaluate_with_collateral(
+                    evidence,
+                    &ReportData::NotProvided,
+                    &InitDataHash::NotProvided,
+                    &collateral,
+                ),
             )
-            .await;
+        };
+        let error = evaluate(EXPIRED, json!({ "quote": quote_b64 }))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            classified_error(&error),
+            VerifierError::VerificationFailed { .. }
+        ));
+        let result = evaluate(VALID, json!({ "quote": quote_b64 })).await;
         let (claims, _) = result.expect("evaluate_with_collateral failed");
         assert!(claims.get("verified_boot").is_none());
 
         let mismatched_log = STANDARD.encode(include_bytes!(
             "../../../eventlog/test_data/CCEL_AAEL_alibabacloud"
         ));
-        let error = Tdx::default()
-            .evaluate_with_collateral(
-                json!({ "quote": quote_b64, "cc_eventlog": mismatched_log }),
-                &ReportData::NotProvided,
-                &InitDataHash::NotProvided,
-                &collateral,
-            )
-            .await
-            .unwrap_err();
+        let error = evaluate(
+            VALID,
+            json!({ "quote": quote_b64, "cc_eventlog": mismatched_log }),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(
             classified_error(&error),
             VerifierError::BindingMismatch {
