@@ -44,11 +44,12 @@ impl EventDataParser for EvEfiVariableParser {
 
         let desc_byte_len = uname_length
             .checked_mul(2)
-            .ok_or_else(|| anyhow!("Out of bounds while reading description length"))?
-            as usize;
+            .and_then(|length| usize::try_from(length).ok())
+            .ok_or_else(|| anyhow!("Out of bounds while reading description length"))?;
 
         let description_bytes = data
-            .get(index..index + desc_byte_len)
+            .get(index..)
+            .and_then(|remaining| remaining.get(..desc_byte_len))
             .ok_or_else(|| anyhow!("Out of bounds while reading description bytes"))?;
 
         index += desc_byte_len;
@@ -61,9 +62,10 @@ impl EventDataParser for EvEfiVariableParser {
         let unicode_name = String::from_utf16(&utf16_words)?;
 
         let variable_data = if var_data_length > 0 {
-            let data_len = var_data_length as usize;
+            let data_len = usize::try_from(var_data_length)?;
             let bytes = data
-                .get(index..index + data_len)
+                .get(index..)
+                .and_then(|remaining| remaining.get(..data_len))
                 .ok_or_else(|| anyhow!("Out of bounds while reading variable_data"))?;
             STANDARD.encode(bytes)
         } else {
@@ -133,6 +135,14 @@ mod tests {
     #[case(
         "61dfe48bca93d211aa0d00e098032b8c0a000000000000000000000000000000",
         "Out of bounds while reading description bytes"
+    )]
+    #[case(
+        "61dfe48bca93d211aa0d00e098032b8cffffffffffffff7f0000000000000000",
+        "Out of bounds while reading description bytes"
+    )]
+    #[case(
+        "61dfe48bca93d211aa0d00e098032b8c0000000000000000ffffffffffffffff",
+        "Out of bounds while reading variable_data"
     )]
     fn test_ipl_parser_error(#[case] test_data: &str, #[case] expected_result: &str) {
         let parser = EvEfiVariableParser;

@@ -38,49 +38,34 @@ impl EventDataParser for EvBootServicesAppParser {
             return Ok(EventDetails::empty());
         }
 
-        // Calculate the start of the device path and ensure data length
-        let dev_path_start = dev_path_offset_end;
-        let dev_path_end = dev_path_start + (dev_path_len as usize - size_of::<u32>());
-
-        if data.len() < dev_path_end {
-            bail!("Data is shorter than claimed by dev_path_offset")
+        // The final four bytes are the device path end node.
+        let path = data[dev_path_offset_end..]
+            .get(..usize::try_from(dev_path_len)?)
+            .ok_or_else(|| anyhow::anyhow!("Truncated device path"))?;
+        if path.len() < 8 {
+            bail!("Device path is too short for a node and terminator");
         }
-
-        let device_path_bytes = &data[dev_path_start..dev_path_end];
-        let result_data = EventDetails::empty();
-
-        if device_path_bytes.len() < size_of::<u32>() {
-            bail!("Remaining device path is shorter than 4 bytes");
-        }
-
-        get_nested_paths(device_path_bytes, result_data)
+        get_nested_paths(&path[..path.len() - 4])
     }
 }
 
 /// Reads nested device paths which should follow section 10.3.1 of <https://uefi.org/specs/UEFI/2.10/10_Protocols_Device_Path_Protocol.html#generic-device-path-node-structure>
-fn get_nested_paths(device_path_bytes: &[u8], mut result: EventDetails) -> Result<EventDetails> {
-    let efi_type = device_path_bytes[0];
-    let efi_sub_type = device_path_bytes[1];
-    let efi_length = u16::from_le_bytes(device_path_bytes[2..4].try_into()?) as usize;
-
-    if device_path_bytes.len() < efi_length {
-        bail!("Data is too short: expected at least {efi_length} bytes");
+fn get_nested_paths(mut path: &[u8]) -> Result<EventDetails> {
+    let mut nodes = Vec::new();
+    while !path.is_empty() {
+        let [efi_type, efi_sub_type, lo, hi, ..] = path else {
+            bail!("Truncated device path node");
+        };
+        let length = u16::from_le_bytes([*lo, *hi]) as usize;
+        let data = path
+            .get(4..length)
+            .ok_or_else(|| anyhow::anyhow!("Invalid device path node length: {length}"))?;
+        nodes.push(print_path(*efi_type, *efi_sub_type, data));
+        path = &path[length..];
     }
-
-    let vendor_data_raw = &device_path_bytes[4..efi_length];
-
-    let device_path = &device_path_bytes[efi_length..];
-
-    result
-        .device_paths
-        .get_or_insert_with(Vec::new)
-        .push(print_path(efi_type, efi_sub_type, vendor_data_raw));
-
-    if device_path.is_empty() {
-        return Ok(result);
-    }
-
-    get_nested_paths(device_path, result)
+    let mut result = EventDetails::empty();
+    result.device_paths = Some(nodes);
+    Ok(result)
 }
 
 /// Prints device path based on type and subtype.
@@ -102,6 +87,18 @@ fn print_path(efi_type: u8, efi_sub_type: u8, vendor_data: &[u8]) -> String {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[test]
+    fn reject_invalid_device_path_lengths() {
+        for length in [1, 4, u64::MAX] {
+            let mut event = vec![0; 24];
+            event.extend(length.to_le_bytes());
+            assert!(EvBootServicesAppParser.parse(event).is_err());
+        }
+        for path in [&[1, 1, 0, 0][..], &[1, 1, 4, 0, 1], &[1, 1, 9, 0]] {
+            assert!(get_nested_paths(path).is_err());
+        }
+    }
 
     #[rstest]
     #[case("1800b37c0000000000a2a5000000000000000000000000002a000000000000000403140072f728144ab61e44b8c39ebdd7f893c7040412006b00650072006e0065006c0000007fff0400",

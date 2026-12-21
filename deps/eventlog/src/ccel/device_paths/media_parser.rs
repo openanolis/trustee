@@ -50,7 +50,7 @@ pub struct HardDriveParser;
 
 impl DeviceSubTypeParser for HardDriveParser {
     fn parse(&self, data: &[u8]) -> Result<String> {
-        if data.len() < 37 {
+        if data.len() < 38 {
             bail!("Hard drive data is too short");
         }
         let partition_number = u32::from_le_bytes(data[0..4].try_into()?);
@@ -151,6 +151,11 @@ pub fn format_uefi_guid(input: &[u8]) -> String {
 mod tests {
     use super::*;
     use rstest::rstest;
+
+    #[test]
+    fn reject_missing_hard_drive_signature_type() {
+        assert!(HardDriveParser.parse(&[0; 37]).is_err());
+    }
 
     #[rstest]
     #[case(
