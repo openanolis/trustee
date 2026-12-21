@@ -54,7 +54,7 @@ attestation-agent-client get-token --token-type kbs
 
 ### 度量值
 
-各个度量值的参考值字段的名称不再包含特定平台类型前缀（如tpm, tdx等），统一为如下格式：
+启动和文件摘要使用统一的参考值键名，必测文件清单按平台登记。
 
 ```json
 {
@@ -63,11 +63,12 @@ attestation-agent-client get-token --token-type kbs
     "measurement.initrd.<algorithm>": ["<initrd_digest>"],
     "measurement.kernel.<algorithm>": ["<kernel_digest>"],
     "measurement.kernel_cmdline.<algorithm>": ["<cmdline_digest>"],
-    # <algorithm>的取值可以是SHA-1, SHA-256, SHA-384, SM-3...因平台而异
-  
+    "aael.<platform>.required_files": ["<file_path>"],
     "measurement.file.<file_path>": ["<file_hash>"]
 }
 ```
+
+默认 EAR 策略从 `verified_boot` 读取启动度量，从 `verified_aael` 读取文件事件。RVPS 的算法后缀区分平台。普通 TPM 使用 `SHA-256` 或 `SHA-1`，海光 TPM 使用 `SM-3`，TDX 使用 `SHA-384`，海光 CSV v2 使用 `SM3`。旧版 `trustiflux-baseline` 跳过海光 TPM 启动值时，需单独登记上述五项 `SM-3` 参考值。升级步骤见[启动度量与参考值](../attestation-service/docs/policy.md#boot-measurement-reference-values)。
 
 OpenAnolis提供了一个简单易用的工具[cryptpilot](https://github.com/openanolis/cryptpilot)，用于对一个系统镜像一键计算出上述启动度量值的参考值（包括grub、shim、initrd、kernel、kernel_cmdline），具体方式参见文档[reference.md](./reference.md).
 
@@ -87,7 +88,9 @@ OpenAnolis提供了一个简单易用的工具[cryptpilot](https://github.com/op
 - evidence 中的 EK 证书是否与 registrar 一致
 - evidence 中的 AK 公钥是否与 registrar 中的 `aik_tpm` 一致
 
-如果本地不存在可复用的 AK，`Hygon TPM attester` 会回退为临时生成新的 SM2 AK，仅完成主链路 quote 证明，不执行 registrar 绑定校验。
+如果本地不存在可复用的 AK，`Hygon TPM attester` 会回退为临时生成新的 SM2 AK，仅完成主链路 quote 证明，不执行 registrar 绑定校验。此时默认策略无法确认海光 TPM 硬件、启动和文件度量。
+
+普通 TPM 和海光 TPM 在生产环境中都应为验证器设置 HTTPS 的 `KEYLIME_REGISTRAR_URL` 和可信 CA 文件 `KEYLIME_REGISTRAR_CA_CERT`。仅在隔离测试网络中考虑 `TRUSTEE_TPM_ALLOW_INSECURE_HTTP_REGISTRAR=true`。明文响应可能被替换，默认策略会接受这种绑定，详见[注册服务的信任边界](../attestation-service/docs/policy.md#tpm-registration-and-transport)。
 
 ### SEV-SNP + SVSM vTPM 动态度量
 
@@ -182,9 +185,11 @@ input.hygontpm.EK_cert_issuer.OU in data.reference["hygontpm.ek_cert_issuer_ou"]
 | `executables` | 33 | 3 | 启动度量、应用度量 |
 | `file_system` | 35 | 2 | 经验证的文件度量 |
 
+**TPM 启动度量** 要求 PCR4 按顺序度量 shim、GRUB，允许在前面加上固定的 EFI 启动动作和分隔符。PCR9 依次度量 kernel、initrd。配置还要匹配同一组 PCR 中的 PCR8 命令行摘要。如果还度量了其他 EFI 应用或 GRUB 配置文件，普通 TPM 可以通过 `tpm.boot_profiles.<algorithm>` 登记 PCR4 和 PCR9 的完整有序摘要，海光 TPM 的额外布局仍需自定义策略逐项核对。
+
 **海光 CSV** 需要在 RVPS 的 [`csv.profiles`](../attestation-service/docs/policy.md#hygon-csv-enrollment) 中登记批准的设备和虚机组合。序列号由客户端上报，必须同时核对验签后的 CEK 证书正文指纹、`vm_id` 和 `vm_version`。配置还要匹配同一条记录中的 `user_pubkey_digest` 和完整策略位，并且强制 `nodbg=1` 和 `noks=1`。请先升级验证器、登记参考值，再更新存量策略。
 
-**文件度量** 适用于 TDX、TPM、海光 TPM 和 CSV。要求 `aael.<platform>.required_files` 非空，`verified_aael` 包含清单中的所有路径，且每条 `file` 事件的摘要均匹配 `measurement.file.<path>` 中的批准值。海光 TPM 的启动和配置维度仍保留默认值。
+**文件度量** 适用于 TDX、TPM、海光 TPM 和 CSV v2。要求 `aael.<platform>.required_files` 非空，`verified_aael` 包含清单中的所有路径，且每条 `file` 事件的摘要均匹配 `measurement.file.<path>` 中的批准值。
 
 TDX 和海光 TPM 的默认文件检查采用上述文件清单，替代原来的 `validate_cryptpilot_fde` 示例。清单只验证指定文件，不覆盖整个根文件系统。需要校验 Cryptpilot 根哈希的部署还应在策略中检查经验证的 `cryptpilot.alibabacloud.com` 域 `fde_rootfs_hash` 事件和批准的根哈希。
 
@@ -203,7 +208,7 @@ default configuration := 36
 default file_system := 35
 
 executables := 3 if {
-	validate_boot_measurements_uefi_event_log(input.tdx.uefi_event_logs)
+	validate_boot_measurements_uefi_event_log(input.tdx.verified_boot)
 }
 
 hardware := 2 if {
@@ -215,7 +220,7 @@ configuration := 2 if {
 	# TDATTRIBUTES is little-endian and DEBUG is bit 0.
 	regex.match("^[0-9a-f][02468ace][0-9a-f]{14}$", input.tdx.quote.body.td_attributes)
 	input.tdx.quote.body.xfam in query_reference_value("tdx.xfam")
-	validate_kernel_cmdline_uefi(input.tdx.uefi_event_logs)
+	validate_kernel_cmdline_uefi(input.tdx.verified_boot)
 }
 
 file_system := 2 if {

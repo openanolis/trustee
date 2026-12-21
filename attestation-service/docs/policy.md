@@ -108,6 +108,114 @@ See the [default policy](../src/token/ear_default_policy_cpu.rego) for an exampl
 
 The built-in KBS attestation flow selects the policy ID `default`.
 
+### Boot measurement reference values
+
+The default EAR and Helm policies use `<platform>.verified_boot` for boot
+appraisal and `<platform>.verified_aael` for runtime files. Raw
+`measurement.*` claims, `kernel_cmdline` text and `uefi_event_logs` are
+diagnostic data. Register approved lowercase hex digests in RVPS as arrays
+under `measurement.<component>.<algorithm>`. Use one key each for `shim`,
+`grub`, `kernel`, `initrd` and `kernel_cmdline`.
+
+| Platform | RVPS algorithm suffix | Boot and file evidence |
+| --- | --- | --- |
+| `tpm` | `SHA-256` or `SHA-1` | Quoted PCR4, PCR8 and PCR9. Files require SHA-256 PCR16 or PCR17. |
+| `hygontpm` | `SM-3` | SM3 bank (TCG ID `0x0012`). Same boot PCRs. Files use SM3 PCR16 or PCR17. |
+| `tdx` | `SHA-384` | CCEL indices 2 and 3 map to RTMR1 and RTMR2. Files use RTMR3. Register `tdx.xfam` and disable debug. |
+| `csv` (report v2) | `SM3` | CCEL indices 2 and 3 map to RTMR2 and RTMR3. Files use RTMR4. Register `csv.measurement` and [`csv.profiles`](#hygon-csv-enrollment). |
+
+For both TPM types, the verifier checks the quote signature, signed bank,
+PCR selection and aggregate digest. Boot appraisal requires PCRs 0–23 and
+an accepted [Registrar binding](#tpm-registration-and-transport). Each
+`verified_boot` entry contains ordered digest arrays for one bank. The
+default policy checks shim then GRUB in PCR4 and kernel then initrd in
+PCR9. PCR4 may start with the measured EFI boot action and zero separator.
+Configuration also requires the approved PCR8 command-line digest in that
+same bank. When both a GRUB Linux command and a final kernel command line
+are present, their measured arguments must agree. Enroll the final
+command-line digest when available. Device paths alone cannot identify
+images.
+
+Standard replay extends each measured event once. The fixed
+`hygon-paired-ipl` profile covers only PCR4, PCR8 and PCR9. It extends the
+EFI action and separator twice each, the two EFI images once each and
+every PCR8 and PCR9 IPL event twice. All three PCRs must match together.
+Conventional TPM `paired-ipl` also checks the other logged PCRs and AAEL
+and requires the same replay profile across banks.
+
+For TDX and CSV v2, the verifier replays the platform bank and extracts
+component digests from the supported EFI and GRUB events. Event descriptions
+help classify images. The signed registers authenticate the digest stream,
+so each component still needs an independently approved digest. CSV v1
+provides no verified boot or file events.
+
+#### Optional TPM boot layouts
+
+For conventional TPM only, enroll additional EFI applications or GRUB
+files under `tpm.boot_profiles.SHA-256` or `tpm.boot_profiles.SHA-1`.
+Register an array of objects. Both complete digest sequences must match
+one profile in order. The zero-based `shim_index` in `pcr4` and
+`kernel_index` in `pcr9` locate shim and the kernel. GRUB and initrd must
+immediately follow them, respectively. The five component references
+still apply. A four-event PCR4 always requires the fixed EFI action
+and zero separator as its first two events. The verifier checks this
+before policy evaluation, including for enrolled profiles.
+
+Replace each placeholder with the approved event digest in lowercase hex.
+
+```json
+{
+  "tpm.boot_profiles.SHA-256": [
+    {
+      "pcr4": ["<action>", "<separator>", "<shim>", "<grub>", "<extra-efi>"],
+      "pcr9": ["<grub.cfg>", "<kernel>", "<initrd>"],
+      "shim_index": 2,
+      "kernel_index": 1
+    }
+  ]
+}
+```
+
+### TPM registration and transport
+
+Use a registered AK. Set `KEYLIME_REGISTRAR_URL` to an HTTPS URL matching
+the Registrar certificate and `KEYLIME_REGISTRAR_CA_CERT` to a trusted PEM
+CA bundle on the verifier. A successful authenticated EK/AK match and
+verified quote produce `registrar_verified=true`. An agent UUID alone or
+HTTPS without a configured CA cannot establish this binding.
+
+**Isolated test networks only.** To accept a legacy plaintext Registrar,
+set `KEYLIME_REGISTRAR_URL` to its HTTP URL, leave
+`KEYLIME_REGISTRAR_CA_CERT` unset and explicitly set
+`TRUSTEE_TPM_ALLOW_INSECURE_HTTP_REGISTRAR=true`. The switch is off by
+default and affects both TPM types in that verifier process. A configured
+CA takes precedence and requires HTTPS. Restart the verifier after changes.
+
+The HTTP mode still checks the returned EK and AK against the evidence and
+verifies the quote. It emits `registrar_binding="insecure-http"` and leaves
+`registrar_verified` unset. The default policy accepts this binding for
+appraisal. An attacker who can replace the HTTP response can substitute
+a registration and undermine secret release. Use authenticated HTTPS in
+production. Custom policies requiring TLS should check
+`registrar_verified == true`.
+
+### Upgrading boot and file policies
+
+1. Check the TPM boot sequence before rollout. For conventional TPMs
+   with extra events, [enroll the full layout](#optional-tpm-boot-layouts).
+   A command-line match alone no longer suffices for TPM configuration.
+2. Upgrade the verifier and configure the Registrar for TPM deployments.
+   Prepare the five boot references and the file references below from an
+   approved baseline. Versions of `trustiflux-baseline` that skip Hygon TPM
+   boot enrollment require separate `SM-3` references, including
+   `measurement.kernel_cmdline.SM-3`. See the
+   [Cryptpilot guide](../../docs/reference.md).
+3. Replace any persisted AS `default` policy explicitly. Update custom
+   policies that authorize from raw claims. Check the EAR trust vector
+   before enabling secret release. Missing verified measurements leave
+   their dimensions non-affirmative. The default KBS policy requires all
+   four dimensions to be affirmative for these platforms.
+
 ### File measurement reference values
 
 The default EAR policy reads events in the `file` domain from
@@ -119,8 +227,11 @@ deployment baseline. The policy sets `file_system` to `2` when every required
 path has a measurement and every recorded file digest is approved. The default
 value is `35`.
 
-For TDX, TPM, and CSV, the separate challenge client RPM policy also requires
-`aael.<platform>.required_bin_files` and `aael.<platform>.required_etc_files`.
+The separate [challenge client RPM policy](../../rpm/challenge-ra-policy.rego)
+uses `aael.<platform>.required_bin_files` and `aael.<platform>.required_etc_files`
+for executable and configuration checks on TDX, TPM and CSV. Hygon TPM
+uses its verified boot images and command line for those checks. All four
+platforms still require the file list for filesystem appraisal.
 
 For TDX and Hygon TPM, verified file events replace the old
 `validate_cryptpilot_fde` example in the default filesystem appraisal.
@@ -132,13 +243,7 @@ requires the Cryptpilot event in `verified_aael` and compares its content with
 an approved root hash. The [Cryptpilot reference-value guide](../../docs/reference.md)
 covers boot measurements for the approved image.
 
-For TPM, the default hardware claim requires an authenticated Keylime Registrar
-binding. Set `KEYLIME_REGISTRAR_URL` to an HTTPS URL matching the Registrar
-certificate and `KEYLIME_REGISTRAR_CA_CERT` to a trusted PEM CA bundle.
-Restart the verifier after changing either setting. Hygon TPM boot and
-configuration claims remain non-affirmative because its boot log lacks replay
-against signed PCRs. A software `SYSTEM` appraisal also keeps the default
-non-affirmative trust values.
+Software `SYSTEM` evidence leaves the default trust values non-affirmative.
 
 #### TPM runtime measurements
 
@@ -346,4 +451,4 @@ We will introduce the format of policy by providing some examples to show the us
 2. An [SGX policy](../tests/coco-as/policy/example-1.rego). The client want to ensure the `mr_signer` and `mrenclave` are both expected value.
 3. A [TDX policy](../tests/coco-as/policy/example-2.rego). The client want to ensure the TDX module (reflected by `tdx.quote.body.mr_seam`), guest firmware (reflected by `tdx.quote.body.mr_td`), kernel (reflected by `tdx.ccel.kernel`) are all as expected.
 4. A [IBM SE policy](../tests/coco-as/policy/example-3.rego). The client want to ensure the `se.version`, `se.tag`, `se.user_data`, `se.image_phkh` and `se.attestation_phkh` are all expected value.
-5. A Hygon TPM policy can reuse the default policy helpers with `input.hygontpm` and `SM-3` reference values, for example `measurement.kernel.SM-3` or `hygontpm.firmware_version`.
+5. A Hygon TPM policy can apply the default boot helpers to each entry in `input.hygontpm.verified_boot` using `SM-3` reference values such as `measurement.kernel.SM-3`.
