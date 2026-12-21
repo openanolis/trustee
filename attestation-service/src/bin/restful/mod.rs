@@ -14,6 +14,51 @@ use serde_json::{json, Value};
 use thiserror::Error;
 use tokio::sync::RwLock;
 
+// The REST AS may also be exposed directly through its own Service.
+// Protect management routes before reading policy request bodies.
+pub async fn policy_auth(
+    request: actix_web::dev::ServiceRequest,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody + 'static>,
+) -> actix_web::Result<actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>> {
+    if let Some(path) = std::env::var_os("TRUSTEE_AS_ADMIN_PUBLIC_KEY") {
+        let key = tokio::fs::read(path).await.unwrap_or_default();
+        if !valid_admin(request.request(), &key) {
+            return Ok(request
+                .into_response(
+                    HttpResponse::Unauthorized()
+                        .insert_header(("WWW-Authenticate", "Bearer"))
+                        .finish(),
+                )
+                .map_into_right_body());
+        }
+    }
+    Ok(next.call(request).await?.map_into_left_body())
+}
+
+fn valid_admin(request: &HttpRequest, pem: &[u8]) -> bool {
+    use actix_web::http::header::AUTHORIZATION;
+    use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+
+    let mut values = request.headers().get_all(AUTHORIZATION);
+    let Some((scheme, token)) = values
+        .next()
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.split_once(' '))
+    else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("Bearer") || values.next().is_some() {
+        return false;
+    }
+    let Ok(key) = DecodingKey::from_ed_pem(pem) else {
+        return false;
+    };
+    let mut validation = Validation::new(Algorithm::EdDSA);
+    validation.leeway = 0;
+    validation.validate_nbf = true;
+    decode::<Value>(token, &key, &validation).is_ok()
+}
+
 const ERROR_TYPE_PREFIX: &str =
     "https://github.com/confidential-containers/attestation-service/errors";
 

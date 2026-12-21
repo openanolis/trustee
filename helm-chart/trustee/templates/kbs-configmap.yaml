@@ -59,7 +59,13 @@ data:
     {{- end }}
     
     [attestation_token]
+    {{- if or (and (not .Values.as_ip) (not .Values.sharedStorage.enabled)) .Values.kbs.trustedAsSecretName }}
+    insecure_key = false
+    trusted_certs_paths = ["/run/trustee-as/ca.crt"]
+    {{- else }}
+    # External signer without a CA: only server-side sessions are accepted.
     insecure_key = true
+    {{- end }}
 
     [attestation_service]
     type = "coco_as_grpc"

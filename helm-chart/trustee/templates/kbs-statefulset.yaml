@@ -1,3 +1,6 @@
+{{- if and .Values.sharedStorage.enabled .Values.policySnapshot }}
+{{- fail "policySnapshot supports local storage only" }}
+{{- end }}
 {{- if and .Values.sharedStorage.enabled .Values.kbs.resourceRepository }}
 {{- fail "kbs.resourceRepository Secret mounts are only supported by LocalFs; import resources through the KBS API before enabling sharedStorage" }}
 {{- end }}
@@ -40,9 +43,18 @@ spec:
           image: "{{ .Values.kbs.image.repository }}:{{ .Values.kbs.image.tag }}"
           imagePullPolicy: {{ .Values.kbs.image.pullPolicy }}
           command:
+            {{- if .Values.policySnapshot }}
+            - /bin/sh
+            - -ec
+            - |
+              mkdir -p /opt/confidential-containers/kbs
+              cp /run/trustee-policy/policy.rego /opt/confidential-containers/kbs/policy.rego
+              exec /usr/local/bin/kbs --config-file /etc/kbs/kbs-config.toml
+            {{- else }}
             - "/usr/local/bin/kbs"
             - "--config-file"
             - "/etc/kbs/kbs-config.toml"
+            {{- end }}
           env:
             - name: RUST_LOG
               value: {{ .Values.log_level }}
@@ -95,8 +107,18 @@ spec:
           resources:
             {{- toYaml .Values.kbs.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.policySnapshot }}
+            - name: policy-snapshot
+              mountPath: /run/trustee-policy
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/kbs
+            {{- if or (and (not .Values.as_ip) (not .Values.sharedStorage.enabled)) .Values.kbs.trustedAsSecretName }}
+            - name: as-trust
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: user-keys
               mountPath: /opt/confidential-containers/kbs/user-keys
             {{- if .Values.sharedStorage.enabled }}
@@ -147,12 +169,39 @@ spec:
             - "kbs-auth-keypair"
             - "--mount-path"
             - "/opt/confidential-containers/kbs/user-keys/public.pub"
+            {{- if and (not .Values.as_ip) (not .Values.sharedStorage.enabled) }}
+            - "--as-signer-secret"
+            - "trustee-as-signer"
+            {{- end }}
             - "--mount-wait"
             - "6m"
           volumeMounts:
+            {{- if or (and (not .Values.as_ip) (not .Values.sharedStorage.enabled)) .Values.kbs.trustedAsSecretName }}
+            - name: as-trust
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: user-keys
               mountPath: /opt/confidential-containers/kbs/user-keys
       volumes:
+        {{- if .Values.policySnapshot }}
+        - name: policy-snapshot
+          secret:
+            secretName: {{ printf "%s-kbs" .Values.policySnapshot | quote }}
+        {{- end }}
+        {{- if or (and (not .Values.as_ip) (not .Values.sharedStorage.enabled)) .Values.kbs.trustedAsSecretName }}
+        - name: as-trust
+          secret:
+            {{- if and (not .Values.as_ip) (not .Values.sharedStorage.enabled) }}
+            secretName: trustee-as-signer
+            optional: true
+            {{- else }}
+            secretName: {{ .Values.kbs.trustedAsSecretName | quote }}
+            {{- end }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         - name: config
           configMap:
             name: kbs-config

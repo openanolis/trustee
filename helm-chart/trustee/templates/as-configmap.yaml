@@ -42,7 +42,15 @@ data:
             "duration_min": 5,
             {{- if .Values.sharedStorage.enabled }}
             "signer": {
+              {{- if and .Values.kbs.trustedAsSecretName (not .Values.as_ip) }}
+              "cert_path": "/run/secrets/trustee/token-signer.crt",
+              {{- end }}
               "key_path": "/run/secrets/trustee/token-signer-key.pem"
+            },
+            {{- else if not .Values.as_ip }}
+            "signer": {
+              "key_path": "/run/trustee-as/signer.pem",
+              "cert_path": "/run/trustee-as/signer.crt"
             },
             {{- end }}
             "policy_dir": "/opt/confidential-containers/attestation-service/token/ear/policies"

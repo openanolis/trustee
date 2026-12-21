@@ -80,6 +80,33 @@ func (s *stack) register(replica int, values any) {
 
 func (s *stack) exercise() {
 	t := s.t
+	t.Log("direct REST AS policy access requires the same administrator credential")
+	for _, test := range []struct {
+		method, path string
+	}{
+		{"GET", "/policy"}, {"GET", "/policy/default"},
+		{"POST", "/policy"}, {"DELETE", "/policy/default"},
+	} {
+		req, err := http.NewRequest(test.method, "http://"+s.asPorts[0]+test.path, nil)
+		require.NoError(t, err)
+		client := &http.Client{Timeout: 10 * time.Second}
+		for _, token := range []string{"", "invalid", s.admin} {
+			expected := http.StatusUnauthorized
+			if token == s.admin {
+				if test.method != "GET" {
+					continue
+				}
+				expected = http.StatusOK
+			}
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, expected, resp.StatusCode, "%s %s", test.method, test.path)
+		}
+	}
 	t.Log("health, CORS, credentials, AA heartbeat and cross-replica listing")
 	data, _ := s.request(0, "GET", "/api/health", nil, nil, 200)
 	require.Equal(t, "ok", object(t, data)["status"])

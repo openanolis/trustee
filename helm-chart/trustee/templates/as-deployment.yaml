@@ -54,8 +54,15 @@ spec:
           imagePullPolicy: {{ .Values.as.image.pullPolicy }}
           command:
             - "/bin/bash"
-            - "-c"
-            - "ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf && grpc-as --socket 0.0.0.0:{{ .Values.as.service.port }} --config-file /etc/attestation-service/config.json"
+            - "-ec"
+            - |
+              {{- if .Values.policySnapshot }}
+              dir=/opt/confidential-containers/attestation-service/token/ear/policies/opa
+              mkdir -p "$dir"
+              cp /run/trustee-policy/*.rego "$dir/"
+              {{- end }}
+              ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf
+              exec grpc-as --socket 0.0.0.0:{{ .Values.as.service.port }} --config-file /etc/attestation-service/config.json
           env:
             - name: RUST_LOG
               value: {{ .Values.log_level }}
@@ -81,6 +88,16 @@ spec:
           resources:
             {{- toYaml .Values.as.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.policySnapshot }}
+            - name: policy-snapshot
+              mountPath: /run/trustee-policy
+              readOnly: true
+            {{- end }}
+            {{- if and (not .Values.as_ip) (not .Values.sharedStorage.enabled) }}
+            - name: as-signer
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/attestation-service
             - name: sgx-config
@@ -120,6 +137,21 @@ spec:
           - svc.cluster.local
           - cluster.local
       volumes:
+        {{- if .Values.policySnapshot }}
+        - name: policy-snapshot
+          secret:
+            secretName: {{ printf "%s-as" .Values.policySnapshot | quote }}
+        {{- end }}
+        {{- if and (not .Values.as_ip) (not .Values.sharedStorage.enabled) }}
+        - name: as-signer
+          secret:
+            secretName: trustee-as-signer
+            items:
+              - key: signer.pem
+                path: signer.pem
+              - key: signer.crt
+                path: signer.crt
+        {{- end }}
         - name: config
           configMap:
             name: attestation-service-config
@@ -133,6 +165,10 @@ spec:
             items:
               - key: {{ .Values.sharedStorage.tokenSignerKey | quote }}
                 path: token-signer-key.pem
+              {{- if and .Values.kbs.trustedAsSecretName (not .Values.as_ip) }}
+              - key: token-signer.crt
+                path: token-signer.crt
+              {{- end }}
               - key: {{ .Values.sharedStorage.challengeKey | quote }}
                 path: challenge-key.pem
         - name: policy-default
