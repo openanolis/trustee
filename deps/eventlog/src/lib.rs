@@ -5,7 +5,7 @@
 //
 
 use crate::ccel::tcg_enum::{TcgAlgorithm, TcgEventType};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use scroll::{Pread, LE};
 use serde::{Serialize, Serializer};
@@ -34,6 +34,17 @@ pub struct EventlogEntry {
     pub index: u32,
     #[serde(rename = "type_name")]
     pub event_type: TcgEventType,
+}
+
+/// A boot digest covered by RTMR replay. Event labels and device paths help
+/// select the reference value, but are not themselves signed by the quote.
+#[derive(Debug, Serialize)]
+pub struct ReplayedBootEvent<'a> {
+    component: &'static str,
+    index: u32,
+    #[serde(rename = "type_name")]
+    event_type: TcgEventType,
+    digests: [&'a ElDigest; 1],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -112,8 +123,147 @@ where
     serializer.serialize_str(&hex::encode(digest))
 }
 
+#[derive(Default)]
+struct BootComponents<'a> {
+    shim: Option<&'a [u8]>,
+    grub: Option<&'a [u8]>,
+    linux: Option<&'a str>,
+    cmdline: Option<&'a str>,
+    kernel: bool,
+    initrd: bool,
+}
+
+impl<'a> BootComponents<'a> {
+    // File descriptions identify which RVPS reference to consult. GRUB
+    // commands, unlike image descriptions, also have a measurable payload.
+    fn component(
+        &mut self,
+        entry: &'a EventlogEntry,
+        digest: &'a ElDigest,
+    ) -> Result<Option<&'static str>> {
+        if entry.index == 2 {
+            let mut component = None;
+            for path in entry.details.device_paths.iter().flatten() {
+                let Some(file) = path.strip_prefix("File(").and_then(|s| s.strip_suffix(')'))
+                else {
+                    continue;
+                };
+                let name = file.rsplit(['/', '\\']).next().unwrap_or_default();
+                ensure!(
+                    !(name.contains("grub") && name.contains("shim")),
+                    "Ambiguous EFI application"
+                );
+                if let Some(role) = ["shim", "grub"]
+                    .into_iter()
+                    .find(|role| name.starts_with(role))
+                {
+                    ensure!(component.is_none(), "Ambiguous EFI application");
+                    component = Some(role);
+                }
+            }
+            let seen = match component {
+                Some("shim") => &mut self.shim,
+                Some("grub") => &mut self.grub,
+                _ => return Ok(None),
+            };
+            if let Some(previous) = seen.replace(&digest.digest) {
+                ensure!(previous == digest.digest, "Conflicting EFI images");
+                return Ok(None);
+            }
+            return Ok(component);
+        }
+        // The RTMR authenticates digests, not event types. Once the kernel
+        // load begins, an unrecognized event could conceal a conflicting
+        // command line. Earlier records can include firmware and shim data.
+        let loading = self.linux.is_some() || self.cmdline.is_some() || self.kernel || self.initrd;
+        if entry.event_type != TcgEventType::EvIpl {
+            ensure!(
+                !loading,
+                "Unexpected event in the kernel measurement stream"
+            );
+            return Ok(None);
+        }
+        let label = entry.details.string.as_deref().unwrap_or_default();
+        let (text, command) = if let Some(text) = label.strip_prefix("grub_cmd ") {
+            (text, true)
+        } else if let Some(text) = label
+            .strip_prefix("grub_kernel_cmdline ")
+            .or_else(|| label.strip_prefix("kernel_cmdline "))
+            .or_else(|| label.strip_prefix("kernel_cmdline: "))
+        {
+            (text, false)
+        } else {
+            ensure!(
+                !["grub_cmd", "grub_kernel_cmdline", "kernel_cmdline"]
+                    .iter()
+                    .any(|prefix| label.starts_with(prefix)),
+                "Malformed GRUB command label"
+            );
+            let (component, seen) = match label.split_ascii_whitespace().next_back() {
+                Some("Kernel") if !label.contains("Initrd") => ("kernel", &mut self.kernel),
+                Some("Initrd") if !label.contains("Kernel") => ("initrd", &mut self.initrd),
+                _ => {
+                    ensure!(!loading, "Unrecognized kernel measurement");
+                    return Ok(None);
+                }
+            };
+            ensure!(!*seen, "Ambiguous {component} measurement");
+            *seen = true;
+            return Ok(Some(component));
+        };
+
+        // Both GRUB fixtures have an extra padding byte after the first NUL.
+        // The command digest covers the NUL. The final cmdline digest does not.
+        let raw = STANDARD.decode(&entry.event)?;
+        let suffix = raw
+            .strip_prefix(label.as_bytes())
+            .context("Invalid GRUB label")?;
+        ensure!(
+            !text.is_empty() && matches!(suffix, [] | [0] | [0, _]),
+            "Invalid GRUB payload"
+        );
+        let measured = if command {
+            ensure!(!suffix.is_empty(), "Unterminated GRUB command");
+            &raw[label.len() - text.len()..=label.len()]
+        } else {
+            text.as_bytes()
+        };
+        let expected = match digest.alg {
+            TcgAlgorithm::Sha384 => Sha384::digest(measured).to_vec(),
+            TcgAlgorithm::Sm3 => Sm3::digest(measured).to_vec(),
+            _ => bail!("Unsupported boot algorithm"),
+        };
+        ensure!(expected == digest.digest, "GRUB payload digest mismatch");
+        if command {
+            let mut words = text
+                .trim_ascii_start()
+                .splitn(2, |c: char| c.is_ascii_whitespace());
+            if !matches!(words.next(), Some("linux" | "linuxefi" | "linux16")) {
+                return Ok(None);
+            }
+            let args = words.next().context("Missing Linux arguments")?;
+            ensure!(
+                !args.is_empty() && self.linux.is_none(),
+                "Ambiguous Linux command"
+            );
+            self.linux = Some(args);
+        } else {
+            ensure!(self.cmdline.is_none(), "Ambiguous final command line");
+            self.cmdline = Some(text);
+        }
+        if let (Some(linux), Some(cmdline)) = (self.linux, self.cmdline) {
+            ensure!(linux == cmdline, "GRUB and kernel command lines differ");
+        }
+        Ok(Some("kernel_cmdline"))
+    }
+}
+
 impl CcEventLog {
     pub fn replay_and_match(&self, data: Vec<ReferenceMeasurement>) -> Result<()> {
+        self.match_registers(&data)
+    }
+
+    fn match_registers(&self, data: &[ReferenceMeasurement]) -> Result<()> {
         let digest_map = collect_digests_by_index(&self.log);
 
         for item in data.iter() {
@@ -128,6 +278,53 @@ impl CcEventLog {
             }
         }
         Ok(())
+    }
+
+    /// Replay the signed TDX or CSV registers before exposing the boot events
+    /// used by the default policy. Both platforms use CCEL index 2 for EFI
+    /// applications and 3 for GRUB measurements. Index 4 is reserved for AAEL.
+    pub fn replay_and_extract_boot(
+        &self,
+        data: &[ReferenceMeasurement],
+    ) -> Result<Vec<ReplayedBootEvent<'_>>> {
+        self.match_registers(data)?;
+        let mut components = BootComponents::default();
+        let mut boot = Vec::new();
+        for entry in &self.log {
+            if !matches!(
+                (entry.index, entry.event_type),
+                (2, TcgEventType::EvEfiBootServicesApplication) | (3, _)
+            ) {
+                continue;
+            }
+            let mut replayed = entry.digests.iter().filter(|digest| {
+                matches!(digest.alg, TcgAlgorithm::Sha384 | TcgAlgorithm::Sm3)
+                    && data.iter().any(|reference| {
+                        reference.index == entry.index && reference.algorithm == digest.alg
+                    })
+            });
+            let Some(digest) = replayed.next() else {
+                continue;
+            };
+            if replayed.next().is_some() {
+                bail!("Ambiguous boot digest in register {}", entry.index);
+            }
+            let component = match components.component(entry, digest) {
+                Ok(Some(component)) => component,
+                Ok(None) => continue,
+                Err(error) => {
+                    log::warn!("Boot events cannot be appraised: {error}");
+                    return Ok(Vec::new());
+                }
+            };
+            boot.push(ReplayedBootEvent {
+                component,
+                index: entry.index,
+                event_type: entry.event_type,
+                digests: [digest],
+            });
+        }
+        Ok(boot)
     }
 
     /// Project AAEL entries from registers already replayed against a signed
@@ -360,10 +557,18 @@ fn parse_digest_sizes(
         let algorithm = TcgAlgorithm::try_from(algo_id as u32)
             .map_err(|_| anyhow!("Unknown algorithm type detected: {algo_id:x}"))?;
 
-        digest_size_map.insert(algorithm, size);
+        if usize::from(size) != algorithm.get_digest_size(algorithm)? {
+            bail!("Invalid digest size for {algorithm:?}: {size}");
+        }
+        if digest_size_map.insert(algorithm, size).is_some() {
+            bail!("Duplicate digest algorithm {algorithm:?} in Spec ID event");
+        }
     }
 
-    let vendor_size = data[struct_index] as usize;
+    let vendor_size = *data
+        .get(struct_index)
+        .ok_or_else(|| anyhow!("Missing vendor info size in Spec ID event"))?
+        as usize;
     struct_index += vendor_size + 1;
     Ok(struct_index)
 }
@@ -377,7 +582,7 @@ fn parse_digests(
         .gread_with::<u32>(&mut index, LE)
         .map_err(|_| anyhow!("Cannot read digest count"))?;
 
-    let mut digests = Vec::new();
+    let mut digests: Vec<ElDigest> = Vec::new();
     for _ in 0..digest_count {
         let algo_id = data
             .gread_with::<u16>(&mut index, LE)
@@ -391,7 +596,14 @@ fn parse_digests(
             .ok_or_else(|| anyhow!("Missing digest size for algorithm: {algo_id:x}"))?
             as usize;
 
-        let digest = data[index..index + size].to_vec();
+        if digests.iter().any(|digest| digest.alg == algorithm) {
+            bail!("Duplicate digest algorithm {algorithm:?} in event");
+        }
+        let digest = data
+            .get(index..)
+            .and_then(|remaining| remaining.get(..size))
+            .ok_or_else(|| anyhow!("Truncated {algorithm:?} digest"))?
+            .to_vec();
         index += size;
 
         digests.push(ElDigest {
@@ -454,6 +666,229 @@ mod tests {
         assert!(log
             .aael_from_replayed_registers(TcgAlgorithm::Sha384, &[4])
             .is_err());
+    }
+
+    #[rstest]
+    #[case::tdx(
+        "CCEL_AAEL_alibabacloud", TcgAlgorithm::Sha384, "SHA-384",
+        "3b0b906140fcea689c8774ac1eafcf0fef8e22ba81a047fd750ebd7df3235c2704df6106a758e31e5645e9838ff37406",
+        "35f2801338c1b5fce96518f058c37e0fe9ed247a12dcd5f50d9c18fe4b6c71311bb63fca2640c7915817b6aa412a8480"
+    )]
+    #[case::csv(
+        "CCEL_data_csv",
+        TcgAlgorithm::Sm3,
+        "SM3",
+        "0559c2040dc2045fe06015787de4d4b4d8636a99d298046c52700a100f1fdb64",
+        "287078930b845b372d7a9504f34d09db7a1ca65c17f59c86fb388bdb4a2bb994"
+    )]
+    fn boot_projection_uses_only_replayed_digests(
+        #[case] fixture: &str,
+        #[case] algorithm: TcgAlgorithm,
+        #[case] label: &str,
+        #[case] efi: &str,
+        #[case] ipl: &str,
+    ) {
+        let mut log =
+            CcEventLog::try_from(fs::read(format!("./test_data/{fixture}")).unwrap()).unwrap();
+        let references = [(2, efi), (3, ipl)].map(|(index, value)| ReferenceMeasurement {
+            index,
+            algorithm,
+            reference: hex::decode(value).unwrap(),
+        });
+        let boot = log.replay_and_extract_boot(&references).unwrap();
+        assert_eq!(
+            boot.iter().map(|event| event.component).collect::<Vec<_>>(),
+            [
+                "shim",
+                "grub",
+                "kernel_cmdline",
+                "kernel",
+                "kernel_cmdline",
+                "initrd"
+            ]
+        );
+        let expected = serde_json::to_value(&boot).unwrap();
+        assert_eq!(expected[0]["index"], 2);
+        assert_eq!(expected[0]["type_name"], "EV_EFI_BOOT_SERVICES_APPLICATION");
+        assert_eq!(expected[3]["index"], 3);
+        assert_eq!(expected[3]["type_name"], "EV_IPL");
+        assert_eq!(expected[3]["component"], "kernel");
+        assert_eq!(expected[3]["digests"][0]["alg"], label);
+        assert_eq!(
+            log.replay_and_extract_boot(&references[..1]).unwrap().len(),
+            2
+        );
+
+        // RTMRs must never retry a TPM-specific double extension.
+        for register in &references {
+            let mut doubled = vec![0; register.reference.len()];
+            for entry in log.log.iter().filter(|entry| entry.index == register.index) {
+                let digest = &entry.digests[0].digest;
+                doubled = accumulate_hash(algorithm, doubled, digest).unwrap();
+                if matches!(
+                    entry.event_type,
+                    TcgEventType::EvEfiAction | TcgEventType::EvSeparator | TcgEventType::EvIpl
+                ) {
+                    doubled = accumulate_hash(algorithm, doubled, digest).unwrap();
+                }
+            }
+            let mut invalid = register.clone();
+            invalid.reference = doubled;
+            assert!(log.replay_and_extract_boot(&[invalid]).is_err());
+        }
+
+        // Changing the description leaves the RTMRs untouched. It cannot
+        // authenticate a different command line or select a different bank.
+        let mut changed = log.clone();
+        let line = changed
+            .log
+            .iter_mut()
+            .find(|entry| {
+                entry
+                    .details
+                    .string
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with("grub_kernel_cmdline "))
+            })
+            .unwrap();
+        let text = line.details.string.as_mut().unwrap();
+        text.push_str(" changed");
+        line.event = STANDARD.encode(text.as_bytes());
+        assert!(changed
+            .replay_and_extract_boot(&references)
+            .unwrap()
+            .is_empty());
+
+        let mut efi = log.clone();
+        let image = efi
+            .log
+            .iter()
+            .find(|entry| entry.event_type == TcgEventType::EvEfiBootServicesApplication)
+            .unwrap()
+            .clone();
+        efi.log.push(image);
+        let images = |log: &CcEventLog| {
+            let reference = replay(&collect_digests_by_index(&log.log), 2, algorithm).unwrap();
+            log.replay_and_extract_boot(&[ReferenceMeasurement {
+                index: 2,
+                algorithm,
+                reference,
+            }])
+            .unwrap()
+            .len()
+        };
+        assert_eq!(images(&efi), 2);
+        efi.log.last_mut().unwrap().digests[0].digest[0] ^= 1;
+        assert_eq!(images(&efi), 0);
+
+        let kernel = log
+            .log
+            .iter_mut()
+            .find(|entry| entry.details.string.as_deref() == Some("grub_linuxefi Kernel"))
+            .unwrap();
+        let mut unrelated = kernel.clone();
+        unrelated.index = 4;
+        kernel.digests.insert(
+            0,
+            ElDigest {
+                alg: TcgAlgorithm::Sha256,
+                digest: vec![0xab; 32],
+            },
+        );
+        let mut wrong_bank = kernel.clone();
+        wrong_bank.digests.truncate(1);
+        log.log.extend([unrelated, wrong_bank]);
+        let projected = log.replay_and_extract_boot(&references).unwrap();
+        assert_eq!(serde_json::to_value(projected).unwrap(), expected);
+        assert!(log.log.iter().any(|entry| entry.digests.len() == 2));
+
+        let mut invalid = references;
+        invalid[1].reference[0] ^= 1;
+        assert!(log.replay_and_extract_boot(&invalid).is_err());
+    }
+
+    #[test]
+    fn boot_projection_handles_cmdline_variants_and_rejects_conflicting_commands() {
+        let algorithm = TcgAlgorithm::Sha384;
+        let event = |prefix: &str, data: &str| {
+            let label = format!("{prefix}{data}");
+            let mut measured = data.as_bytes().to_vec();
+            if prefix == "grub_cmd " {
+                measured.push(0);
+            }
+            EventlogEntry {
+                index: 3,
+                event_type: TcgEventType::EvIpl,
+                event: STANDARD.encode(format!("{label}\0")),
+                details: EventDetails::from_string(label),
+                digests: vec![ElDigest {
+                    alg: algorithm,
+                    digest: Sha384::digest(measured).to_vec(),
+                }],
+            }
+        };
+        let components = |log: Vec<EventlogEntry>| {
+            let reference = replay(&collect_digests_by_index(&log), 3, algorithm).unwrap();
+            CcEventLog { log }
+                .replay_and_extract_boot(&[ReferenceMeasurement {
+                    index: 3,
+                    algorithm,
+                    reference,
+                }])
+                .unwrap()
+                .into_iter()
+                .map(|event| event.component)
+                .collect::<Vec<_>>()
+        };
+        let linux = event("grub_cmd ", "linuxefi /vmlinuz quiet");
+        let line = event("kernel_cmdline ", "/vmlinuz quiet");
+        assert_eq!(components(vec![linux.clone()]), ["kernel_cmdline"]);
+        assert_eq!(components(vec![line.clone()]), ["kernel_cmdline"]);
+        let mut disguised = event("grub_kernel_cmdline ", "/vmlinuz changed");
+        disguised.details = EventDetails::from_string("MokList".to_owned());
+        disguised.event = STANDARD.encode(b"MokList\0");
+        assert!(components(vec![linux.clone(), disguised.clone()]).is_empty());
+        disguised.event_type = TcgEventType::EvEfiBootServicesApplication;
+        assert!(components(vec![linux.clone(), disguised]).is_empty());
+        assert_eq!(
+            components(vec![
+                event("grub_cmd ", "echo Kernel"),
+                line.clone(),
+                linux.clone()
+            ]),
+            ["kernel_cmdline", "kernel_cmdline"]
+        );
+        assert!(components(vec![line.clone(), line]).is_empty());
+        assert!(components(vec![
+            linux,
+            event("grub_kernel_cmdline ", "/vmlinuz changed")
+        ])
+        .is_empty());
+        assert!(components(vec![event("grub_cmd ", "linux_invalid /vmlinuz")]).is_empty());
+    }
+
+    #[test]
+    fn reject_malformed_digest_lists() {
+        let mut spec = vec![0; 24];
+        spec.extend(1_u32.to_le_bytes());
+        spec.extend([0x0c, 0, 48, 0]);
+        assert!(parse_digest_sizes(&spec, &mut HashMap::new()).is_err());
+        spec.push(0);
+        spec[30] = 47;
+        assert!(parse_digest_sizes(&spec, &mut HashMap::new()).is_err());
+        spec[30] = 48;
+        spec[24] = 2;
+        spec.splice(32..32, [0x0c, 0, 48, 0]);
+        assert!(parse_digest_sizes(&spec, &mut HashMap::new()).is_err());
+
+        let sizes = HashMap::from([(TcgAlgorithm::Sha384, 48)]);
+        let mut event = vec![1, 0, 0, 0, 0x0c, 0];
+        event.extend([0; 47]);
+        assert!(parse_digests(&event, 0, &sizes).is_err());
+        event.push(0);
+        event[0] = 2;
+        event.extend_from_within(4..);
+        assert!(parse_digests(&event, 0, &sizes).is_err());
     }
 
     #[rstest]

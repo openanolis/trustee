@@ -34,7 +34,8 @@ impl EventDataParser for EvEventTagParser {
             .map_err(|e| anyhow!("Cannot read length: {e:?}"))?;
 
         let event_data = data
-            .get(index..index + data_size as usize)
+            .get(index..)
+            .and_then(|remaining| remaining.get(..data_size as usize))
             .ok_or_else(|| anyhow!("Failed to read description"))?;
 
         let event_desc = String::from_utf8_lossy(event_data);

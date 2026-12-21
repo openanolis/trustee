@@ -252,7 +252,10 @@ impl Verifier for CsvVerifier {
                         },
                     ];
 
-                    ccel.replay_and_match(compare_obj)?;
+                    let boot = ccel.replay_and_extract_boot(&compare_obj)?;
+                    if !boot.is_empty() {
+                        claims["verified_boot"] = serde_json::to_value(boot)?;
+                    }
                     info!("EventLog integrity check succeeded.");
 
                     // The default AAEL PCR maps to CSV RTMR4.
@@ -350,5 +353,9 @@ mod tests {
             .expect("CSV Verifier should evaluate successfully");
         let fingerprint = claims["cek_body_sha256"].as_str().unwrap();
         assert_eq!(hex::decode(fingerprint).unwrap().len(), 32);
+        // A v1 report has no RTMRs, even if the guest supplied a CCEL.
+        assert_eq!(claims["version"], "1");
+        assert!(claims.get("verified_boot").is_none());
+        assert!(claims.get("verified_aael").is_none());
     }
 }

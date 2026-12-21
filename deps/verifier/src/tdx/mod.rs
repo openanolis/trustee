@@ -228,6 +228,7 @@ async fn verify_evidence(
 
     // Verify Integrity of CC Eventlog
     let mut ccel_option = None;
+    let mut verified_boot = None;
     let mut verified_aael = None;
     if let Some(el) = &evidence.cc_eventlog {
         let ccel_data = decode_base64(el, "cc_eventlog")?;
@@ -260,11 +261,15 @@ async fn verify_evidence(
             },
         ];
 
-        ccel.replay_and_match(compare_obj)
+        let boot = ccel
+            .replay_and_extract_boot(&compare_obj)
             .map_err(|source| VerifierError::BindingMismatch {
                 field: "cc_eventlog",
                 source: anyhow!("{source:?}"),
             })?;
+        if !boot.is_empty() {
+            verified_boot = Some(serde_json::to_value(boot)?);
+        }
         info!("EventLog integrity check succeeded.");
 
         // The default AAEL PCR maps to RTMR3 (CCEL index 4).
@@ -284,6 +289,9 @@ async fn verify_evidence(
         generate_parsed_claim(quote, ccel_option, Some(tcb_verification_result))?
             as serde_json::Value;
 
+    if let Some(entries) = verified_boot {
+        tdx_attestation_claims["verified_boot"] = entries;
+    }
     if let Some(entries) = verified_aael {
         tdx_attestation_claims["verified_aael"] = entries;
     }
@@ -407,11 +415,28 @@ mod tests {
                 &collateral,
             )
             .await;
-        assert!(
-            result.is_ok(),
-            "evaluate_with_collateral failed: {:?}",
-            result.err()
-        );
+        let (claims, _) = result.expect("evaluate_with_collateral failed");
+        assert!(claims.get("verified_boot").is_none());
+
+        let mismatched_log = STANDARD.encode(include_bytes!(
+            "../../../eventlog/test_data/CCEL_AAEL_alibabacloud"
+        ));
+        let error = Tdx::default()
+            .evaluate_with_collateral(
+                json!({ "quote": quote_b64, "cc_eventlog": mismatched_log }),
+                &ReportData::NotProvided,
+                &InitDataHash::NotProvided,
+                &collateral,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            classified_error(&error),
+            VerifierError::BindingMismatch {
+                field: "cc_eventlog",
+                ..
+            }
+        ));
     }
 
     #[test]

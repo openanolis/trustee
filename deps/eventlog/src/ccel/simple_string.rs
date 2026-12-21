@@ -31,15 +31,15 @@ impl EventDataParser for SimpleStringParser {
             bail!("Data is too short: expected at least 1 byte");
         }
 
-        let length = data[0] as usize;
-        let start = 1;
-        let end = start + length - start;
-
+        let end = data[0] as usize;
+        if end == 0 {
+            bail!("Missing description terminator");
+        }
         if data.len() < end {
             bail!("Data is too short: expected at least {end} bytes");
         }
 
-        let description_bytes = &data[start..end];
+        let description_bytes = &data[1..end];
         let event_desc = String::from_utf8(description_bytes.to_vec())?;
         Ok(EventDetails::from_string(event_desc))
     }
@@ -71,6 +71,7 @@ mod tests {
 
     #[rstest]
     #[case::too_short("", "Data is too short: expected at least 1 byte")]
+    #[case::empty_description("00", "Missing description terminator")]
     #[case::too_short("0F", "Data is too short: expected at least 15 bytes")]
     #[case::invalid_len(
         "0F74645f7061796c6f61640000109000000000000000001000000000",
