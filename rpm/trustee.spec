@@ -5,7 +5,7 @@
 %bcond_with check
 
 Name:           trustee
-Version:        1.11.3
+Version:        1.11.4
 Release:	    %{alinux_release}%{?dist}
 Summary:        Daemon services for attestation and secret distribution
 Group:          Applications/System
@@ -224,6 +224,14 @@ fi
 /var/lib/attestation/token/ear/policies/opa/default.rego
 
 %changelog
+* Mon Dec 21 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.4-1
+- Verifier: bind TPM and Hygon TPM boot measurements to quoted PCRs and
+  extract TDX and CSV v2 boot components from replayed event logs
+- Policy: check TPM boot images and command line in the same bank and
+  support enrolled TPM boot layouts with additional measured events
+- Registrar: allow explicit HTTP compatibility for isolated TPM tests
+  while requiring authenticated registration by default
+
 * Fri Dec 18 2026 Jiale Zhang <zhangjiale@linux.alibaba.com> - 1.11.3-1
 - Verifier: accept TPM and Hygon TPM AA event logs bound to PCR16 or PCR17
   and require an inactive signed PCR17 for PCR16 logs
