@@ -6,7 +6,6 @@ use super::*;
 use ::eventlog::CcEventLog;
 use async_trait::async_trait;
 use base64::Engine;
-use eventlog_rs::{BiosEventlog, Eventlog};
 use log::{debug, info, warn};
 use openssl::bn::{BigNum, BigNumContext};
 use openssl::ec::{EcGroup, EcKey, EcPoint};
@@ -21,6 +20,7 @@ use tss_esapi::interface_types::algorithm::HashingAlgorithm;
 use tss_esapi::structures::{Attest, AttestInfo, Signature};
 use tss_esapi::traits::UnMarshall;
 
+use crate::tpm::boot::{BootLog, PcrBank};
 use crate::tpm_registrar;
 
 const TPM_REPORT_DATA_SIZE: usize = 32;
@@ -63,10 +63,10 @@ impl Verifier for HygonTpmVerifier {
         let hygon_tpm_evidence = serde_json::from_value::<HygonTpmEvidence>(evidence)
             .context("Deserialize Hygon TPM evidence failed.")?;
 
-        let registrar_verified = if let Some(uuid) = &hygon_tpm_evidence.keylime_agent_uuid {
+        let registrar_trust = if let Some(uuid) = &hygon_tpm_evidence.keylime_agent_uuid {
             verify_registrar_binding(&hygon_tpm_evidence, uuid).await?
         } else {
-            false
+            tpm_registrar::RegistrarTrust::Unverified
         };
 
         for (algorithm, quote) in &hygon_tpm_evidence.quote {
@@ -77,8 +77,9 @@ impl Verifier for HygonTpmVerifier {
             }
         }
 
-        let registrar_verified = registrar_verified && !hygon_tpm_evidence.quote.is_empty();
-        let verified_aael = match registrar_verified
+        let binding_accepted = registrar_trust != tpm_registrar::RegistrarTrust::Unverified
+            && !hygon_tpm_evidence.quote.is_empty();
+        let verified_aael = match binding_accepted
             .then(|| {
                 let log = hygon_tpm_evidence.aa_eventlog.as_deref()?;
                 let quote = hygon_tpm_evidence.quote.get(PCR_BANK_SM3)?;
@@ -98,9 +99,29 @@ impl Verifier for HygonTpmVerifier {
             }
             None => None,
         };
-        let mut claims = parse_hygon_tpm_evidence(hygon_tpm_evidence)?;
-        if registrar_verified {
-            claims["registrar_verified"] = Value::Bool(true);
+        let raw = hygon_tpm_evidence
+            .eventlog
+            .as_ref()
+            .map(|encoded| base64::engine::general_purpose::STANDARD.decode(encoded))
+            .transpose()?;
+        let boot = raw.as_deref().map(BootLog::parse).transpose()?;
+        let mut verified_boot = None;
+        if let (true, Some(log), Some(quote)) = (
+            binding_accepted,
+            boot.as_ref(),
+            hygon_tpm_evidence.quote.get(PCR_BANK_SM3),
+        ) {
+            match log.appraise_hygon(&quote.pcrs) {
+                Result::Ok(value) => verified_boot = Some(value),
+                Err(error) => warn!("Hygon TPM boot log cannot be appraised: {error}"),
+            }
+        }
+        let mut claims = parse_hygon_tpm_evidence(hygon_tpm_evidence, boot.as_ref())?;
+        if let Some(boot) = verified_boot {
+            claims["verified_boot"] = Value::Array(vec![boot]);
+        }
+        if binding_accepted {
+            registrar_trust.annotate(&mut claims);
         }
         if let Some(entries) = verified_aael {
             claims["verified_aael"] = entries;
@@ -133,13 +154,15 @@ fn extract_sm2_signature_components(sig_b64: &str) -> Result<(BigNum, BigNum)> {
     Ok((r, s))
 }
 
-async fn verify_registrar_binding(evidence: &HygonTpmEvidence, uuid: &str) -> Result<bool> {
+async fn verify_registrar_binding(
+    evidence: &HygonTpmEvidence,
+    uuid: &str,
+) -> Result<tpm_registrar::RegistrarTrust> {
     let registrar = tpm_registrar::registrar_url();
 
     // Fetched over a shared, pooled HTTP client and cached per-UUID so that
     // repeated attestations for the same agent do not hit the registrar.
-    let (results, authenticated) =
-        tpm_registrar::get_agent_results_with_trust(&registrar, uuid).await?;
+    let (results, trust) = tpm_registrar::get_agent_results_with_trust(&registrar, uuid).await?;
     let get_str = |k: &str| -> Result<String> {
         results
             .get(k)
@@ -180,47 +203,12 @@ async fn verify_registrar_binding(evidence: &HygonTpmEvidence, uuid: &str) -> Re
         bail!("AK public key mismatch with keylime registrar");
     }
 
-    Ok(authenticated)
-}
-
-#[allow(dead_code)]
-struct UefiImageLoadEvent {
-    image_location_in_memory: u64,
-    image_length_in_memory: u64,
-    image_link_time_address: u64,
-    length_of_device_path: u64,
-    device_path: Vec<u8>,
-}
-
-impl UefiImageLoadEvent {
-    fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() < 32 {
-            bail!("Event data too short for UefiImageLoadEvent");
-        }
-
-        let image_location_in_memory = u64::from_le_bytes(bytes[0..8].try_into()?);
-        let image_length_in_memory = u64::from_le_bytes(bytes[8..16].try_into()?);
-        let image_link_time_address = u64::from_le_bytes(bytes[16..24].try_into()?);
-        let length_of_device_path = u64::from_le_bytes(bytes[24..32].try_into()?);
-
-        if bytes.len() < 32 + length_of_device_path as usize {
-            bail!("Event data too short for device path");
-        }
-
-        let device_path = bytes[32..32 + length_of_device_path as usize].to_vec();
-
-        Ok(Self {
-            image_location_in_memory,
-            image_length_in_memory,
-            image_link_time_address,
-            length_of_device_path,
-            device_path,
-        })
-    }
+    Ok(trust)
 }
 
 fn parse_hygon_tpm_evidence(
     hygon_tpm_evidence: HygonTpmEvidence,
+    boot: Option<&BootLog<'_>>,
 ) -> Result<TeeEvidenceParsedClaim> {
     let mut parsed_claims = Map::new();
     let engine = base64::engine::general_purpose::STANDARD;
@@ -265,54 +253,8 @@ fn parse_hygon_tpm_evidence(
         );
     }
 
-    if let Some(b64_eventlog) = hygon_tpm_evidence.eventlog {
-        let eventlog_bytes = engine.decode(b64_eventlog)?;
-
-        if let Result::Ok(eventlog) = Eventlog::try_from(eventlog_bytes.clone()) {
-            info!("Hygon TPM TCG eventlog parsed successfully");
-            for event in eventlog.log {
-                let event_desc = &event.event_desc;
-                let event_data = match String::from_utf8(event_desc.clone()) {
-                    Result::Ok(d) => d,
-                    Result::Err(_) => hex::encode(event_desc),
-                };
-                let algo_clean = event.digests[0].algorithm.trim_start_matches("TPM_ALG_");
-                let mut event_digest_algorithm = algo_clean.replace('_', "-");
-                if !event_digest_algorithm.contains('-') {
-                    if let Some(idx) = event_digest_algorithm.find(|c: char| c.is_ascii_digit()) {
-                        event_digest_algorithm.insert(idx, '-');
-                    }
-                }
-                let event_digest = &event.digests[0].digest;
-
-                parse_measurements_from_event(
-                    &mut parsed_claims,
-                    event.event_type.as_str(),
-                    &event_data,
-                    &event_digest_algorithm,
-                    event_digest,
-                )?;
-            }
-        } else if let Result::Ok(eventlog) = BiosEventlog::try_from(eventlog_bytes.clone()) {
-            info!("Hygon TPM BIOS eventlog parsed successfully");
-            for event in eventlog.log {
-                let event_desc = &event.event_data;
-                let event_data = match String::from_utf8(event_desc.clone()) {
-                    Result::Ok(d) => d,
-                    Result::Err(_) => hex::encode(event_desc),
-                };
-
-                parse_measurements_from_event(
-                    &mut parsed_claims,
-                    event.event_type.as_str(),
-                    &event_data,
-                    PCR_BANK_SM3,
-                    &event.digest,
-                )?;
-            }
-        } else {
-            return Err(anyhow!("Failed to parse eventlog"));
-        }
+    if let Some(log) = boot {
+        log.raw_claims(&mut parsed_claims, true)?;
     }
 
     if let Some(aael) = hygon_tpm_evidence.aa_eventlog {
@@ -323,92 +265,6 @@ fn parse_hygon_tpm_evidence(
     }
 
     Ok(Value::Object(parsed_claims) as TeeEvidenceParsedClaim)
-}
-
-fn parse_boot_services_event(
-    parsed_claims: &mut Map<String, Value>,
-    event_data: &str,
-    event_digest_algorithm: &str,
-    event_digest: &[u8],
-) -> Result<()> {
-    let event_data_bytes = hex::decode(event_data).map_err(|e| {
-        anyhow!("Failed to hex decode event data of EV_EFI_BOOT_SERVICES_APPLICATION: {e}")
-    })?;
-
-    let image_load_event = UefiImageLoadEvent::from_bytes(&event_data_bytes)
-        .map_err(|e| anyhow!("Failed to parse UefiImageLoadEvent: {e}"))?;
-
-    let device_path_str = String::from_utf8_lossy(&image_load_event.device_path).to_lowercase();
-    let device_path_str = device_path_str
-        .chars()
-        .filter(|c| c.is_ascii() && !c.is_ascii_control())
-        .collect::<String>();
-
-    if device_path_str.contains("shim") {
-        parsed_claims.insert(
-            format!("measurement.shim.{event_digest_algorithm}"),
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-    if device_path_str.contains("grub") {
-        parsed_claims.insert(
-            format!("measurement.grub.{event_digest_algorithm}"),
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    Ok(())
-}
-
-fn parse_measurements_from_event(
-    parsed_claims: &mut Map<String, Value>,
-    event_type: &str,
-    event_data: &str,
-    event_digest_algorithm: &str,
-    event_digest: &[u8],
-) -> Result<()> {
-    if event_type == "EV_EFI_BOOT_SERVICES_APPLICATION" {
-        parse_boot_services_event(
-            parsed_claims,
-            event_data,
-            event_digest_algorithm,
-            event_digest,
-        )?;
-    }
-
-    if event_data.contains("Kernel") || event_data.starts_with("/boot/vmlinuz") {
-        let kernel_claim_key = format!("measurement.kernel.{event_digest_algorithm}");
-        parsed_claims.insert(
-            kernel_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    if event_data.starts_with("grub_cmd linux")
-        || event_data.starts_with("kernel_cmdline")
-        || event_data.starts_with("grub_kernel_cmdline")
-    {
-        let kernel_cmdline_claim_key =
-            format!("measurement.kernel_cmdline.{event_digest_algorithm}");
-        parsed_claims.insert(
-            kernel_cmdline_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-        parsed_claims.insert(
-            "kernel_cmdline".to_string(),
-            serde_json::Value::String(event_data.to_string()),
-        );
-    }
-
-    if event_data.contains("Initrd") || event_data.starts_with("/boot/initramfs") {
-        let initrd_claim_key = format!("measurement.initrd.{event_digest_algorithm}");
-        parsed_claims.insert(
-            initrd_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    Ok(())
 }
 
 impl HygonTpmQuote {
@@ -484,7 +340,7 @@ impl HygonTpmQuote {
             &quote_data
         };
 
-        if expected_report_data != &quote_data[..expected_report_data.len()] {
+        if !quote_data.starts_with(expected_report_data) {
             debug!(
                 "Expect REPORT_DATA: {}, Quote report data: {}",
                 hex::encode(expected_report_data),
@@ -504,6 +360,11 @@ impl HygonTpmQuote {
             bail!("Invalid Hygon TPM quote");
         };
 
+        ensure!(
+            pcr_algorithm == PCR_BANK_SM3,
+            "Unsupported Hygon TPM PCR bank"
+        );
+        PcrBank::Sm3.check_selection(info.pcr_selection(), &self.pcrs)?;
         let quote_pcr_digest = info.pcr_digest();
         let mut hasher = Sm3::new();
         for pcr in self.pcrs.iter() {
@@ -552,5 +413,41 @@ fn pkey_from_tpm2b_public(tpm2b_public: &[u8]) -> Result<PKey<openssl::pkey::Pub
             Ok(PKey::from_ec_key(ec_key)?)
         }
         _ => bail!("Unsupported or invalid TPM public key"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_aggregate_cannot_be_relabelled_or_repartitioned() {
+        // TPMS_ATTEST with empty signer and qualifying data. Test only
+        // the PCR checks performed after signature verification.
+        let quote = |alg: u16, selection: [u8; 3]| {
+            let mut body = 0xff544347u32.to_be_bytes().to_vec();
+            body.extend(0x8018u16.to_be_bytes());
+            body.extend([0; 2 + 2 + 17 + 8]);
+            body.extend(1u32.to_be_bytes());
+            body.extend(alg.to_be_bytes());
+            body.push(3);
+            body.extend(selection);
+            body.extend(32u16.to_be_bytes());
+            body.extend(Sm3::digest([0; 24 * 32]));
+            HygonTpmQuote {
+                attest_body: base64::engine::general_purpose::STANDARD.encode(body),
+                attest_sig: String::new(),
+                pcrs: vec!["00".repeat(32); 24],
+            }
+        };
+        let mut valid = quote(0x12, [0xff; 3]);
+        valid.check_pcrs("SM3").unwrap();
+        assert!(valid.check_pcrs("SHA256").is_err());
+        assert!(valid.check_report_data(&[1; 32]).is_err());
+        assert!(quote(0x0b, [0xff; 3]).check_pcrs("SM3").is_err());
+        assert!(quote(0x12, [0xfe, 0xff, 0xff]).check_pcrs("SM3").is_err());
+        valid.pcrs[4] = "00".repeat(31);
+        valid.pcrs[5] = "00".repeat(33);
+        assert!(valid.check_pcrs("SM3").is_err());
     }
 }

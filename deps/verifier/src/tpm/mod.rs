@@ -8,7 +8,6 @@ use ::eventlog::ccel::tcg_enum::{TcgAlgorithm, TcgEventType};
 use ::eventlog::{CcEventLog, ReferenceMeasurement};
 use async_trait::async_trait;
 use base64::Engine;
-use eventlog_rs::{BiosEventlog, Eventlog};
 use log::{info, warn};
 use openssl::hash::MessageDigest;
 use openssl::pkey::PKey;
@@ -23,6 +22,9 @@ use tss_esapi::structures::{Attest, AttestInfo};
 use tss_esapi::traits::UnMarshall;
 
 use crate::tpm_registrar;
+
+pub(crate) mod boot;
+use boot::{BootLog, PcrBank};
 
 const TPM_REPORT_DATA_SIZE: usize = 32;
 const AAEL_PCR_RPM: u32 = 16;
@@ -74,10 +76,10 @@ impl Verifier for TpmVerifier {
         // If keylime uuid provided, fetch registrar AK/EK info and compare.
         // The registrar data is fetched over a shared, pooled HTTP client and
         // cached per-UUID so repeated attestations do not hit the registrar.
-        let registrar_verified = if let Some(uuid) = &tpm_evidence.keylime_agent_uuid {
+        let registrar_trust = if let Some(uuid) = &tpm_evidence.keylime_agent_uuid {
             let registrar = tpm_registrar::registrar_url();
 
-            let (results, authenticated) =
+            let (results, trust) =
                 tpm_registrar::get_agent_results_with_trust(&registrar, uuid).await?;
             let get_str = |k: &str| -> Result<String> {
                 results
@@ -150,9 +152,9 @@ impl Verifier for TpmVerifier {
             if registrar_ak.public_key_to_der()? != evidence_ak.public_key_to_der()? {
                 bail!("AK public key mismatch with keylime registrar");
             }
-            authenticated
+            trust
         } else {
-            false
+            tpm_registrar::RegistrarTrust::Unverified
         };
 
         // Verify Quote and PCRs
@@ -164,10 +166,17 @@ impl Verifier for TpmVerifier {
             }
         }
 
-        verify_eventlog_integrity(&tpm_evidence)?;
-
-        let registrar_verified = registrar_verified && !tpm_evidence.quote.is_empty();
-        let verified_aael = match registrar_verified
+        let raw = tpm_evidence
+            .eventlog
+            .as_ref()
+            .map(|encoded| base64::engine::general_purpose::STANDARD.decode(encoded))
+            .transpose()?;
+        let boot = raw.as_deref().map(BootLog::parse).transpose()?;
+        let binding_accepted = registrar_trust != tpm_registrar::RegistrarTrust::Unverified
+            && !tpm_evidence.quote.is_empty();
+        let verified_boot =
+            verify_eventlog_integrity(&tpm_evidence, boot.as_ref(), binding_accepted)?;
+        let verified_aael = match binding_accepted
             .then(|| {
                 let log = tpm_evidence.aa_eventlog.as_deref()?;
                 let quote = tpm_evidence.quote.get(PcrBank::Sha256.quote_key())?;
@@ -187,9 +196,12 @@ impl Verifier for TpmVerifier {
             }
             None => None,
         };
-        let mut claims = parse_tpm_evidence(tpm_evidence)?;
-        if registrar_verified {
-            claims["registrar_verified"] = Value::Bool(true);
+        let mut claims = parse_tpm_evidence(tpm_evidence, boot.as_ref())?;
+        if !verified_boot.is_empty() {
+            claims["verified_boot"] = Value::Array(verified_boot);
+        }
+        if binding_accepted {
+            registrar_trust.annotate(&mut claims);
         }
         if let Some(entries) = verified_aael {
             claims["verified_aael"] = entries;
@@ -207,9 +219,9 @@ pub(crate) fn verified_tpm_aael(
     pcrs: &[String],
     bank: HashingAlgorithm,
 ) -> Result<Option<Value>> {
-    let algorithm = match bank {
-        HashingAlgorithm::Sha256 => TcgAlgorithm::Sha256,
-        HashingAlgorithm::Sm3_256 => TcgAlgorithm::Sm3,
+    let (algorithm, expected) = match bank {
+        HashingAlgorithm::Sha256 => (TcgAlgorithm::Sha256, PcrBank::Sha256),
+        HashingAlgorithm::Sm3_256 => (TcgAlgorithm::Sm3, PcrBank::Sm3),
         _ => bail!("Unsupported TPM AAEL PCR bank"),
     };
     let engine = base64::engine::general_purpose::STANDARD;
@@ -217,20 +229,7 @@ pub(crate) fn verified_tpm_aael(
     let AttestInfo::Quote { info } = attest.attested() else {
         bail!("AAEL appraisal requires a TPM quote");
     };
-    let [selection] = info.pcr_selection().get_selections() else {
-        bail!("AAEL appraisal requires one signed PCR bank");
-    };
-    let selected = selection.selected();
-    ensure!(
-        selection.hashing_algorithm() == bank
-            && selected.len() == pcrs.len()
-            && selected
-                .iter()
-                .enumerate()
-                .all(|(index, slot)| u32::from(*slot).trailing_zeros() as usize == index)
-            && pcrs.iter().all(|pcr| pcr.len() == 64),
-        "AAEL appraisal requires indexed 256-bit PCR values in the expected signed bank"
-    );
+    expected.check_selection(info.pcr_selection(), pcrs)?;
     let ccel = CcEventLog::try_from(engine.decode(log)?)?;
     appraise_aael(&ccel, pcrs, algorithm)
 }
@@ -283,61 +282,6 @@ fn appraise_aael(
     Ok(Some(serde_json::to_value(entries)?))
 }
 
-#[derive(Clone, Copy)]
-enum PcrBank {
-    Sha1,
-    Sha256,
-}
-
-impl PcrBank {
-    fn quote_key(self) -> &'static str {
-        match self {
-            Self::Sha1 => "SHA1",
-            Self::Sha256 => "SHA256",
-        }
-    }
-
-    fn eventlog_name(self) -> &'static str {
-        match self {
-            Self::Sha1 => "TPM_ALG_SHA1",
-            Self::Sha256 => "TPM_ALG_SHA256",
-        }
-    }
-
-    fn digest_len(self) -> usize {
-        match self {
-            Self::Sha1 => 20,
-            Self::Sha256 => 32,
-        }
-    }
-
-    fn extend(self, current: &[u8], digest: &[u8]) -> Result<Vec<u8>> {
-        if current.len() != self.digest_len() || digest.len() != self.digest_len() {
-            bail!(
-                "Invalid {} PCR/digest length: {}/{}",
-                self.quote_key(),
-                current.len(),
-                digest.len()
-            );
-        }
-
-        Ok(match self {
-            Self::Sha1 => {
-                let mut hasher = Sha1::new();
-                hasher.update(current);
-                hasher.update(digest);
-                hasher.finalize().to_vec()
-            }
-            Self::Sha256 => {
-                let mut hasher = Sha256::new();
-                hasher.update(current);
-                hasher.update(digest);
-                hasher.finalize().to_vec()
-            }
-        })
-    }
-}
-
 type ReplayedPcrs = HashMap<u32, Vec<u8>>;
 
 fn extend_replayed_pcr(
@@ -353,107 +297,17 @@ fn extend_replayed_pcr(
     Ok(())
 }
 
-fn replay_tcg_eventlog(eventlog: &Eventlog, bank: PcrBank, pcrs: &mut ReplayedPcrs) -> Result<()> {
-    for event in &eventlog.log {
-        // Informational events are logged but are not extended into a PCR.
-        if event.event_type == "EV_NO_ACTION" {
-            continue;
-        }
-
-        if let Some(digest) = event
-            .digests
-            .iter()
-            .find(|digest| digest.algorithm == bank.eventlog_name())
-        {
-            extend_replayed_pcr(
-                pcrs,
-                event.target_measurement_registry,
-                bank,
-                &digest.digest,
-            )?;
-        }
-    }
-    Ok(())
-}
-
-fn tcg_algorithm_for_bank(bank: PcrBank) -> TcgAlgorithm {
-    match bank {
-        PcrBank::Sha1 => TcgAlgorithm::Sha1,
-        PcrBank::Sha256 => TcgAlgorithm::Sha256,
-    }
-}
-
-/// Replay a crypto-agile TCG2 log. A TPM2 `StartupLocality` EV_NO_ACTION
-/// event changes the initial value of PCR 0 without being extended, so it must
-/// be handled explicitly before normal event replay.
-fn replay_cc_eventlog(
-    eventlog: &CcEventLog,
-    bank: PcrBank,
-    pcrs: &mut ReplayedPcrs,
-    honor_startup_locality: bool,
-) -> Result<()> {
-    const STARTUP_LOCALITY_SIGNATURE: &[u8] = b"StartupLocality\0";
-
-    for event in &eventlog.log {
-        if event.event_type == TcgEventType::EvNoAction {
-            if honor_startup_locality && event.index == 0 {
-                let event_data = base64::engine::general_purpose::STANDARD
-                    .decode(&event.event)
-                    .context("Decode EV_NO_ACTION event data")?;
-                if event_data.starts_with(STARTUP_LOCALITY_SIGNATURE)
-                    && event_data.len() == STARTUP_LOCALITY_SIGNATURE.len() + 1
-                {
-                    if pcrs.contains_key(&0) {
-                        bail!("TPM StartupLocality event appears after PCR 0 was extended");
-                    }
-                    let mut initial = vec![0; bank.digest_len()];
-                    let last = initial.len() - 1;
-                    initial[last] = event_data[STARTUP_LOCALITY_SIGNATURE.len()];
-                    pcrs.insert(0, initial);
-                }
-            }
-            continue;
-        }
-
-        if let Some(digest) = event
-            .digests
-            .iter()
-            .find(|digest| digest.alg == tcg_algorithm_for_bank(bank))
-        {
-            extend_replayed_pcr(pcrs, event.index, bank, &digest.digest)?;
-        }
-    }
-    Ok(())
-}
-
-fn replay_bios_eventlog(eventlog: &BiosEventlog, pcrs: &mut ReplayedPcrs) -> Result<()> {
-    for event in &eventlog.log {
-        if event.event_type == "EV_NO_ACTION" {
-            continue;
-        }
-        extend_replayed_pcr(pcrs, event.pcr_index, PcrBank::Sha1, &event.digest)?;
-    }
-    Ok(())
-}
-
-fn check_replayed_pcrs(
-    quote: &TpmQuote,
-    bank: PcrBank,
-    replayed_pcrs: &ReplayedPcrs,
-) -> Result<()> {
+fn check_replayed_pcrs(pcrs: &[String], bank: PcrBank, replayed_pcrs: &ReplayedPcrs) -> Result<()> {
     for (index, replayed) in replayed_pcrs {
-        let quoted = quote
-            .pcrs
+        let quoted = pcrs
             .get(*index as usize)
             .ok_or_else(|| anyhow!("{} quote is missing PCR {index}", bank.quote_key()))?;
         let quoted = hex::decode(quoted)
             .with_context(|| format!("Decode quoted {} PCR {index}", bank.quote_key()))?;
         if quoted != *replayed {
             bail!(
-                "{} eventlog replay mismatch for PCR {index}: replayed {}, quoted {}",
-                bank.quote_key(),
-                hex::encode(replayed),
-                hex::encode(quoted)
+                "{} eventlog replay mismatch for PCR {index}",
+                bank.quote_key()
             );
         }
     }
@@ -463,87 +317,77 @@ fn check_replayed_pcrs(
 /// Verify that every PCR represented by the supplied boot/AA event logs
 /// replays to the value protected by the TPM Quote. An event log that cannot be
 /// parsed is rejected instead of being treated as an informational claim.
-fn verify_eventlog_integrity(evidence: &TpmEvidence) -> Result<()> {
-    let engine = base64::engine::general_purpose::STANDARD;
-    let mut sha1_pcrs = ReplayedPcrs::new();
-    let mut sha256_pcrs = ReplayedPcrs::new();
-
-    if let Some(encoded) = &evidence.eventlog {
-        let raw = engine.decode(encoded).context("Decode TPM boot eventlog")?;
-        if let std::result::Result::Ok(eventlog) = CcEventLog::try_from(raw.clone()) {
-            replay_cc_eventlog(&eventlog, PcrBank::Sha1, &mut sha1_pcrs, true)?;
-            replay_cc_eventlog(&eventlog, PcrBank::Sha256, &mut sha256_pcrs, true)?;
-        } else if let std::result::Result::Ok(eventlog) = Eventlog::try_from(raw.clone()) {
-            replay_tcg_eventlog(&eventlog, PcrBank::Sha1, &mut sha1_pcrs)?;
-            replay_tcg_eventlog(&eventlog, PcrBank::Sha256, &mut sha256_pcrs)?;
-        } else if let std::result::Result::Ok(eventlog) = BiosEventlog::try_from(raw) {
-            replay_bios_eventlog(&eventlog, &mut sha1_pcrs)?;
-        } else {
-            bail!("Failed to parse TPM boot eventlog for integrity verification");
-        }
-    }
-
-    if let Some(encoded) = &evidence.aa_eventlog {
-        let raw = engine.decode(encoded).context("Decode AA eventlog")?;
-        let eventlog = CcEventLog::try_from(raw).context("Parse AA eventlog")?;
-        replay_cc_eventlog(&eventlog, PcrBank::Sha256, &mut sha256_pcrs, false)?;
-    }
-
-    if !sha1_pcrs.is_empty() {
-        let quote = evidence
-            .quote
-            .get(PcrBank::Sha1.quote_key())
-            .context("TPM evidence has a SHA1 eventlog but no SHA1 quote")?;
-        check_replayed_pcrs(quote, PcrBank::Sha1, &sha1_pcrs)?;
-    }
-    if !sha256_pcrs.is_empty() {
-        let quote = evidence
-            .quote
-            .get(PcrBank::Sha256.quote_key())
-            .context("TPM evidence has a SHA256 eventlog but no SHA256 quote")?;
-        check_replayed_pcrs(quote, PcrBank::Sha256, &sha256_pcrs)?;
-    }
-
-    Ok(())
-}
-
-#[allow(dead_code)]
-struct UefiImageLoadEvent {
-    image_location_in_memory: u64,
-    image_length_in_memory: u64,
-    image_link_time_address: u64,
-    length_of_device_path: u64,
-    device_path: Vec<u8>,
-}
-
-impl UefiImageLoadEvent {
-    fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() < 32 {
-            bail!("Event data too short for UefiImageLoadEvent");
-        }
-
-        let image_location_in_memory = u64::from_le_bytes(bytes[0..8].try_into()?);
-        let image_length_in_memory = u64::from_le_bytes(bytes[8..16].try_into()?);
-        let image_link_time_address = u64::from_le_bytes(bytes[16..24].try_into()?);
-        let length_of_device_path = u64::from_le_bytes(bytes[24..32].try_into()?);
-
-        if bytes.len() < 32 + length_of_device_path as usize {
-            bail!("Event data too short for device path");
-        }
-
-        let device_path = bytes[32..32 + length_of_device_path as usize].to_vec();
-
-        Ok(Self {
-            image_location_in_memory,
-            image_length_in_memory,
-            image_link_time_address,
-            length_of_device_path,
-            device_path,
+fn verify_eventlog_integrity(
+    evidence: &TpmEvidence,
+    boot: Option<&BootLog<'_>>,
+    binding_accepted: bool,
+) -> Result<Vec<Value>> {
+    let aa = evidence
+        .aa_eventlog
+        .as_ref()
+        .map(|encoded| {
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .context("Decode AA eventlog")?;
+            CcEventLog::try_from(raw).context("Parse AA eventlog")
         })
-    }
+        .transpose()?;
+
+    // A profile must verify *all* represented banks and every logged
+    // register, including SHA-256 AAEL extensions. Never pick a different
+    // profile for a different PCR or the second quote.
+    let verify = |paired: bool| -> Result<Vec<Value>> {
+        let mut claims = Vec::new();
+        for bank in [PcrBank::Sha256, PcrBank::Sha1] {
+            let quote = evidence.quote.get(bank.quote_key());
+            let mut replayed = ReplayedPcrs::new();
+            if let Some(log) = boot {
+                replayed = log.replay(bank, false)?;
+                if paired && (quote.is_some() || !replayed.is_empty()) {
+                    let quote = quote.context("Missing quote for paired boot log")?;
+                    let (states, value) = log.appraise_paired_tpm(bank, &quote.pcrs)?;
+                    replayed = states;
+                    claims.push(value);
+                } else if let Some(quote) = quote.filter(|_| binding_accepted) {
+                    match log.appraise(bank, &quote.pcrs) {
+                        Result::Ok(value) => claims.push(value),
+                        Err(error) => warn!("TPM boot log cannot be appraised: {error}"),
+                    }
+                }
+            }
+            if let Some(aa) = aa.as_ref().filter(|_| bank == PcrBank::Sha256) {
+                for event in &aa.log {
+                    if event.event_type == TcgEventType::EvNoAction {
+                        continue;
+                    }
+                    if let Some(digest) =
+                        event.digests.iter().find(|d| d.alg == TcgAlgorithm::Sha256)
+                    {
+                        extend_replayed_pcr(&mut replayed, event.index, bank, &digest.digest)?;
+                    }
+                }
+            }
+            if !replayed.is_empty() {
+                let quote = quote
+                    .with_context(|| format!("TPM eventlog lacks a {} quote", bank.quote_key()))?;
+                check_replayed_pcrs(&quote.pcrs, bank, &replayed)?;
+            }
+        }
+        Ok(claims)
+    };
+    verify(false).or_else(|standard_error| {
+        if binding_accepted && boot.is_some() {
+            verify(true).map_err(|_| standard_error)
+        } else {
+            Err(standard_error)
+        }
+    })
 }
 
-fn parse_tpm_evidence(tpm_evidence: TpmEvidence) -> Result<TeeEvidenceParsedClaim> {
+fn parse_tpm_evidence(
+    tpm_evidence: TpmEvidence,
+    boot: Option<&BootLog<'_>>,
+) -> Result<TeeEvidenceParsedClaim> {
     let mut parsed_claims = Map::new();
     let engine = base64::engine::general_purpose::STANDARD;
 
@@ -602,95 +446,8 @@ fn parse_tpm_evidence(tpm_evidence: TpmEvidence) -> Result<TeeEvidenceParsedClai
         }
     }
 
-    // Parse TCG Eventlogs
-    if let Some(b64_eventlog) = tpm_evidence.eventlog {
-        let eventlog_bytes = engine.decode(b64_eventlog)?;
-
-        if let Result::Ok(eventlog) = CcEventLog::try_from(eventlog_bytes.clone()) {
-            log::info!("TCG2 Eventlog parsed successfully");
-            for event in eventlog.log {
-                let event_type = serde_json::to_value(event.event_type)?
-                    .as_str()
-                    .context("TCG event type did not serialize as a string")?
-                    .to_string();
-                let event_desc = engine.decode(event.event)?;
-                let event_data = match String::from_utf8(event_desc.clone()) {
-                    Result::Ok(d) => d,
-                    Result::Err(_) => hex::encode(event_desc),
-                };
-                for digest in event.digests {
-                    let algorithm = serde_json::to_value(digest.alg)?
-                        .as_str()
-                        .context("TCG digest algorithm did not serialize as a string")?
-                        .to_string();
-                    parse_measurements_from_event(
-                        &mut parsed_claims,
-                        &event_type,
-                        &event_data,
-                        &algorithm,
-                        &digest.digest,
-                    )?;
-                }
-            }
-        } else if let Result::Ok(eventlog) = Eventlog::try_from(eventlog_bytes.clone()) {
-            log::info!("TCG Eventlog parsed successfully");
-            // Process TCG format event log
-            for event in eventlog.log {
-                let Some(first_digest) = event.digests.first() else {
-                    continue;
-                };
-                let event_desc = &event.event_desc;
-                let event_data = match String::from_utf8(event_desc.clone()) {
-                    Result::Ok(d) => d,
-                    Result::Err(_) => hex::encode(event_desc),
-                };
-                // Normalize digest algorithm label:
-                // - Remove "TPM_ALG_" prefix
-                // - Replace underscores with hyphens
-                // - If there is no hyphen between letters and digits, insert one
-                //   Examples: "SHA256" -> "SHA-256", "SHA_384" -> "SHA-384", "SM3_256" -> "SM3-256"
-                let algo_clean = first_digest.algorithm.trim_start_matches("TPM_ALG_");
-                let mut event_digest_algorithm = algo_clean.replace('_', "-");
-                if !event_digest_algorithm.contains('-') {
-                    if let Some(idx) = event_digest_algorithm.find(|c: char| c.is_ascii_digit()) {
-                        event_digest_algorithm.insert(idx, '-');
-                    }
-                }
-                let event_digest = &first_digest.digest;
-
-                parse_measurements_from_event(
-                    &mut parsed_claims,
-                    event.event_type.as_str(),
-                    &event_data,
-                    &event_digest_algorithm,
-                    event_digest,
-                )?;
-            }
-        } else if let Result::Ok(eventlog) = BiosEventlog::try_from(eventlog_bytes.clone()) {
-            log::info!("BIOS Eventlog parsed successfully");
-            // Process BIOS format event log
-            for event in eventlog.log {
-                let event_desc = &event.event_data;
-                let event_data = match String::from_utf8(event_desc.clone()) {
-                    Result::Ok(d) => d,
-                    Result::Err(_) => hex::encode(event_desc),
-                };
-
-                // If it's BIOS Eventlog, use SHA1 as the digest algorithm
-                let event_digest_algorithm = "SHA-1";
-                let event_digest = &event.digest;
-
-                parse_measurements_from_event(
-                    &mut parsed_claims,
-                    event.event_type.as_str(),
-                    &event_data,
-                    event_digest_algorithm,
-                    event_digest,
-                )?;
-            }
-        } else {
-            return Err(anyhow!("Failed to parse eventlog"));
-        }
+    if let Some(log) = boot {
+        log.raw_claims(&mut parsed_claims, false)?;
     }
 
     // Parse AA Eventlogs in TCG2 encoding
@@ -704,102 +461,6 @@ fn parse_tpm_evidence(tpm_evidence: TpmEvidence) -> Result<TeeEvidenceParsedClai
     }
 
     Ok(Value::Object(parsed_claims) as TeeEvidenceParsedClaim)
-}
-
-// Parse EV_EFI_BOOT_SERVICES_APPLICATION events
-fn parse_boot_services_event(
-    parsed_claims: &mut Map<String, Value>,
-    event_data: &str,
-    event_digest_algorithm: &str,
-    event_digest: &[u8],
-) -> Result<()> {
-    let event_data_bytes = hex::decode(event_data).map_err(|e| {
-        anyhow!("Failed to hex decode event data of EV_EFI_BOOT_SERVICES_APPLICATION: {e}")
-    })?;
-
-    let image_load_event = UefiImageLoadEvent::from_bytes(&event_data_bytes)
-        .map_err(|e| anyhow!("Failed to parse UefiImageLoadEvent: {e}"))?;
-
-    let device_path_str = String::from_utf8_lossy(&image_load_event.device_path).to_lowercase();
-
-    let device_path_str = device_path_str
-        .chars()
-        .filter(|c| c.is_ascii() && !c.is_ascii_control())
-        .collect::<String>();
-
-    println!("device_path_str: {device_path_str}");
-
-    if device_path_str.contains("shim") {
-        parsed_claims.insert(
-            format!("measurement.shim.{event_digest_algorithm}"),
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-    if device_path_str.contains("grub") {
-        parsed_claims.insert(
-            format!("measurement.grub.{event_digest_algorithm}"),
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    Ok(())
-}
-
-fn parse_measurements_from_event(
-    parsed_claims: &mut Map<String, Value>,
-    event_type: &str,
-    event_data: &str,
-    event_digest_algorithm: &str,
-    event_digest: &[u8],
-) -> Result<()> {
-    if event_type == "EV_EFI_BOOT_SERVICES_APPLICATION" {
-        parse_boot_services_event(
-            parsed_claims,
-            event_data,
-            event_digest_algorithm,
-            event_digest,
-        )?;
-    }
-
-    // Kernel blob measurement
-    // Check if event_desc contains "Kernel" or starts with "/boot/vmlinuz"
-    if event_data.contains("Kernel") || event_data.starts_with("/boot/vmlinuz") {
-        let kernel_claim_key = format!("measurement.kernel.{event_digest_algorithm}");
-        parsed_claims.insert(
-            kernel_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    // Kernel command line measurement
-    // Check if event_desc starts with "grub_cmd linux", "kernel_cmdline", or "grub_kernel_cmdline"
-    if event_data.starts_with("grub_cmd linux")
-        || event_data.starts_with("kernel_cmdline")
-        || event_data.starts_with("grub_kernel_cmdline")
-    {
-        let kernel_cmdline_claim_key =
-            format!("measurement.kernel_cmdline.{event_digest_algorithm}");
-        parsed_claims.insert(
-            kernel_cmdline_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-        parsed_claims.insert(
-            "kernel_cmdline".to_string(),
-            serde_json::Value::String(event_data.to_string()),
-        );
-    }
-
-    // Initrd blob measurement
-    // Check if event_desc contains "Initrd" or starts with "/boot/initramfs"
-    if event_data.contains("Initrd") || event_data.starts_with("/boot/initramfs") {
-        let initrd_claim_key = format!("measurement.initrd.{event_digest_algorithm}");
-        parsed_claims.insert(
-            initrd_claim_key,
-            serde_json::Value::String(hex::encode(event_digest)),
-        );
-    }
-
-    Ok(())
 }
 
 impl TpmQuote {
@@ -837,7 +498,7 @@ impl TpmQuote {
             &quote_data
         };
 
-        if expected_report_data != &quote_data[..expected_report_data.len()] {
+        if !quote_data.starts_with(expected_report_data) {
             debug!(
                 "Expect REPORT_DATA: {}, Quote report data: {}",
                 hex::encode(expected_report_data),
@@ -857,6 +518,12 @@ impl TpmQuote {
             bail!("Invalid TPM quote");
         };
 
+        let bank = match pcr_algorithm {
+            "SHA1" => PcrBank::Sha1,
+            "SHA256" => PcrBank::Sha256,
+            _ => bail!("Unsupported TPM PCR bank"),
+        };
+        bank.check_selection(info.pcr_selection(), &self.pcrs)?;
         let quote_pcr_digest = info.pcr_digest();
 
         let mut hasher = Sha256::new();
@@ -1047,11 +714,11 @@ mod tests {
             pcrs: quoted_pcrs,
         };
 
-        check_replayed_pcrs(&quote, PcrBank::Sha256, &replayed).unwrap();
+        check_replayed_pcrs(&quote.pcrs, PcrBank::Sha256, &replayed).unwrap();
 
         let mut tampered = replayed;
         tampered.get_mut(&17).unwrap()[0] ^= 1;
-        let err = check_replayed_pcrs(&quote, PcrBank::Sha256, &tampered).unwrap_err();
+        let err = check_replayed_pcrs(&quote.pcrs, PcrBank::Sha256, &tampered).unwrap_err();
         assert!(err
             .to_string()
             .contains("eventlog replay mismatch for PCR 17"));
@@ -1061,18 +728,8 @@ mod tests {
     fn startup_locality_initializes_pcr_zero() {
         let mut event_data = b"StartupLocality\0".to_vec();
         event_data.push(3);
-        let eventlog = CcEventLog {
-            log: vec![::eventlog::EventlogEntry {
-                details: ::eventlog::EventDetails::empty(),
-                digests: vec![],
-                event: base64::engine::general_purpose::STANDARD.encode(event_data),
-                index: 0,
-                event_type: TcgEventType::EvNoAction,
-            }],
-        };
         let mut replayed = ReplayedPcrs::new();
-
-        replay_cc_eventlog(&eventlog, PcrBank::Sha256, &mut replayed, true).unwrap();
+        boot::startup_locality(&mut replayed, PcrBank::Sha256, &event_data).unwrap();
 
         let mut expected = vec![0; 32];
         expected[31] = 3;

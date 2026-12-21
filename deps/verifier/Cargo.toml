@@ -106,7 +106,6 @@ csv-rs = { git = "https://github.com/openanolis/csv-rs.git", rev = "86d68fd4e1b5
     "network",
 ] }
 eventlog = { path = "../eventlog" }
-eventlog-rs = { git = "https://github.com/inclavare-containers/eventlog-rs.git", rev = "bc342f0534f2e2ef3a9c4a34a4838b88fdf81725" }
 hex.workspace = true
 jsonwebkey = "0.3.5"
 jsonwebtoken = { workspace = true, default-features = false, optional = true }
