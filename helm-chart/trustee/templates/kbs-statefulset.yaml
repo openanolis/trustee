@@ -34,7 +34,7 @@ spec:
         - name: kbs
           securityContext:
             {{- toYaml .Values.kbs.securityContext | nindent 12 }}
-          image: "{{ .Values.kbs.image.repository }}:{{ .Values.kbs.image.tag }}"
+          image: "{{ .Values.kbs.image.repository }}:{{ include "trustee.patchedTag" (list .Values.kbs.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.kbs.image.pullPolicy }}
           command:
             - "/usr/local/bin/kbs"
@@ -60,6 +60,11 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/kbs
+            {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
+            - name: as-trust
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: user-keys
               mountPath: /opt/confidential-containers/kbs/user-keys
             - name: data
@@ -71,7 +76,7 @@ spec:
         - name: kbs-secret-watcher
           securityContext:
             {{- toYaml .Values.kbs.securityContext | nindent 12 }}
-          image: "{{ .Values.kbs.image.repository }}:{{ .Values.kbs.image.tag }}"
+          image: "{{ .Values.kbs.image.repository }}:{{ include "trustee.patchedTag" (list .Values.kbs.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.kbs.image.pullPolicy }}
           command:
             - "/usr/local/bin/coco-kbs-secret-watcher"
@@ -89,7 +94,7 @@ spec:
         - name: init
           securityContext:
             {{- toYaml .Values.kbs.securityContext | nindent 12 }}
-          image: "{{ .Values.kbs.image.repository }}:{{ .Values.kbs.image.tag }}"
+          image: "{{ .Values.kbs.image.repository }}:{{ include "trustee.patchedTag" (list .Values.kbs.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.kbs.image.pullPolicy }}
           command:
             - "/usr/local/bin/coco-kbs-init"
@@ -101,12 +106,34 @@ spec:
             - "kbs-auth-keypair"
             - "--mount-path"
             - "/opt/confidential-containers/kbs/user-keys/public.pub"
+            {{- if not .Values.as_ip }}
+            - "--as-signer-secret"
+            - "trustee-as-signer"
+            {{- end }}
             - "--mount-wait"
             - "6m"
           volumeMounts:
+            {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
+            - name: as-trust
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: user-keys
               mountPath: /opt/confidential-containers/kbs/user-keys
       volumes:
+        {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
+        - name: as-trust
+          secret:
+            {{- if not .Values.as_ip }}
+            secretName: trustee-as-signer
+            optional: true
+            {{- else }}
+            secretName: {{ .Values.kbs.trustedAsSecretName | quote }}
+            {{- end }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         - name: config
           configMap:
             name: kbs-config

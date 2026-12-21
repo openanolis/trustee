@@ -35,7 +35,13 @@ data:
     work_dir = "/opt/confidential-containers/kbs/tpm-pca"
     
     [attestation_token]
+    {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
+    insecure_key = false
+    trusted_certs_paths = ["/run/trustee-as/ca.crt"]
+    {{- else }}
+    # External signer without a CA: only server-side sessions are accepted.
     insecure_key = true
+    {{- end }}
 
     [attestation_service]
     type = "coco_as_grpc"

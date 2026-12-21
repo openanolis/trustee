@@ -46,7 +46,7 @@ ear.workspace = true
 env_logger = { workspace = true, optional = true }
 futures = "0.3.17"
 hex.workspace = true
-jsonwebtoken.workspace = true
+jsonwebtoken = { workspace = true, features = ["use_pem"] }
 kbs-types.workspace = true
 lazy_static = "1.4.0"
 log.workspace = true

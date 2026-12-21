@@ -23,6 +23,12 @@ data:
         },
         "attestation_token_broker": {
             "type": "Ear",
+            {{- if not .Values.as_ip }}
+            "signer": {
+              "key_path": "/run/trustee-as/signer.pem",
+              "cert_path": "/run/trustee-as/signer.crt"
+            },
+            {{- end }}
             "duration_min": 5
         }
     }

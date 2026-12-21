@@ -385,8 +385,8 @@ impl EarAttestationTokenBroker {
         let algorithm = jwk::AlgorithmParameters::EllipticCurve(jwk::EllipticCurveKeyParameters {
             key_type: jwk::EllipticCurveKeyType::EC,
             curve: jwk::EllipticCurve::P256,
-            x: URL_SAFE_NO_PAD.encode(x.to_vec()),
-            y: URL_SAFE_NO_PAD.encode(y.to_vec()),
+            x: URL_SAFE_NO_PAD.encode(x.to_vec_padded(32)?),
+            y: URL_SAFE_NO_PAD.encode(y.to_vec_padded(32)?),
         });
 
         let jwk = jwk::Jwk { common, algorithm };

@@ -32,6 +32,7 @@ var (
 	namespace      = ""
 	secretNameKeys = ""
 	secretNameAuth = ""
+	signerSecret   = ""
 	mountPath      = ""
 	mountTimeout   = time.Minute * 5
 )
@@ -40,6 +41,7 @@ func init() {
 	flag.StringVar(&namespace, "namespace", "", "")
 	flag.StringVar(&secretNameKeys, "secret-name-keys", "kbs-auth-publickey", "")
 	flag.StringVar(&secretNameAuth, "secret-name-auth", "kbs-auth-keypair", "")
+	flag.StringVar(&signerSecret, "as-signer-secret", "", "create or reuse the bundled AS signing identity")
 	flag.StringVar(&mountPath, "mount-path", "/opt/confidential-containers/kbs/user-keys/public.pub", "")
 	flag.DurationVar(&mountTimeout, "mount-wait", time.Minute*5, "")
 }
@@ -105,6 +107,11 @@ loop:
 }
 
 func checkMountFile() error {
+	if signerSecret != "" {
+		if _, err := os.Stat("/run/trustee-as/ca.crt"); err != nil {
+			return err
+		}
+	}
 	_, err := os.Stat(mountPath)
 	return err
 }
@@ -123,6 +130,14 @@ func ensureSecrets(ctx context.Context, client kubernetes.Interface, pub, priv [
 		return fmt.Errorf("ensure secret %s failed: %+v", s2.Name, err2)
 	}
 	log.Printf("ensured secret %s", s2.Name)
+
+	if signerSecret != "" {
+		s, err := newSignerSecret(signerSecret)
+		if err != nil {
+			return err
+		}
+		return ensureSecret(ctx, client, s)
+	}
 
 	return nil
 }

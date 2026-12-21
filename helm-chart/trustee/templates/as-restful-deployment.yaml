@@ -32,13 +32,15 @@ spec:
         - name: as
           securityContext:
             {{- toYaml .Values.asrestful.securityContext | nindent 12 }}
-          image: "{{ .Values.asrestful.image.repository }}:{{ .Values.asrestful.image.tag }}"
+          image: "{{ .Values.asrestful.image.repository }}:{{ include "trustee.patchedTag" (list .Values.asrestful.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.asrestful.image.pullPolicy }}
           command:
             - "/bin/bash"
             - "-c"
             - "ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf && restful-as --socket 0.0.0.0:{{ .Values.asrestful.service.port }} --config-file /etc/attestation-service/config.json"
           env:
+            - name: TRUSTEE_AS_ADMIN_PUBLIC_KEY
+              value: /run/trustee-admin/public.pub
             - name: RUST_LOG
               value: {{ .Values.log_level }}
           ports:
@@ -56,6 +58,14 @@ spec:
           resources:
             {{- toYaml .Values.asrestful.resources | nindent 12 }}
           volumeMounts:
+            - name: admin-public-key
+              mountPath: /run/trustee-admin
+              readOnly: true
+            {{- if not .Values.as_ip }}
+            - name: as-signer
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/attestation-service
             - name: sgx-config
@@ -85,6 +95,22 @@ spec:
           - svc.cluster.local
           - cluster.local
       volumes:
+        - name: admin-public-key
+          secret:
+            secretName: {{ .Values.kbs.userKeysSecretName }}
+            items:
+              - key: public.pub
+                path: public.pub
+        {{- if not .Values.as_ip }}
+        - name: as-signer
+          secret:
+            secretName: trustee-as-signer
+            items:
+              - key: signer.pem
+                path: signer.pem
+              - key: signer.crt
+                path: signer.crt
+        {{- end }}
         - name: config
           configMap:
             name: attestation-service-config

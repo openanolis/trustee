@@ -32,7 +32,7 @@ spec:
         - name: gateway
           securityContext:
             {{- toYaml .Values.gateway.securityContext | nindent 12 }}
-          image: "{{ .Values.gateway.image.repository }}:{{ .Values.gateway.image.tag }}"
+          image: "{{ .Values.gateway.image.repository }}:{{ include "trustee.patchedTag" (list .Values.gateway.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.gateway.image.pullPolicy }}
           command:
             - "/app/gateway"

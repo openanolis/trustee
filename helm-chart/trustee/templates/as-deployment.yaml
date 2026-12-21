@@ -32,7 +32,7 @@ spec:
         - name: as
           securityContext:
             {{- toYaml .Values.as.securityContext | nindent 12 }}
-          image: "{{ .Values.as.image.repository }}:{{ .Values.as.image.tag }}"
+          image: "{{ .Values.as.image.repository }}:{{ include "trustee.patchedTag" (list .Values.as.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.as.image.pullPolicy }}
           command:
             - "/bin/bash"
@@ -56,6 +56,11 @@ spec:
           resources:
             {{- toYaml .Values.as.resources | nindent 12 }}
           volumeMounts:
+            {{- if not .Values.as_ip }}
+            - name: as-signer
+              mountPath: /run/trustee-as
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/attestation-service
             - name: sgx-config
@@ -85,6 +90,16 @@ spec:
           - svc.cluster.local
           - cluster.local
       volumes:
+        {{- if not .Values.as_ip }}
+        - name: as-signer
+          secret:
+            secretName: trustee-as-signer
+            items:
+              - key: signer.pem
+                path: signer.pem
+              - key: signer.crt
+                path: signer.crt
+        {{- end }}
         - name: config
           configMap:
             name: attestation-service-config

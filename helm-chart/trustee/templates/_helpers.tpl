@@ -64,3 +64,13 @@ Create the name of the service account to use
 {{- define "coco-kbs.namespace" -}}
     {{ .Values.namespace | default .Release.Namespace }}
 {{- end -}}
+
+{{/* --reuse-values carries forward the old chart's default image tags. */}}
+{{- define "trustee.patchedTag" -}}
+{{- $tag := first . | toString -}}
+{{- if has $tag (list "1.7.4" "1.7.4-1" "1.7.4-2" "1.7.4-3") -}}
+{{- last . -}}
+{{- else -}}
+{{- $tag -}}
+{{- end -}}
+{{- end -}}

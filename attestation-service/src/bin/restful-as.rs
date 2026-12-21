@@ -105,11 +105,13 @@ async fn main() -> Result<(), RestfulError> {
             .service(web::resource(WebApi::Attestation.as_ref()).route(web::post().to(attestation)))
             .service(
                 web::resource(WebApi::Policy.as_ref())
+                    .wrap(actix_web::middleware::from_fn(restful::policy_auth))
                     .route(web::post().to(set_policy))
                     .route(web::get().to(get_policies)),
             )
             .service(
                 web::resource("/policy/{policy_id}")
+                    .wrap(actix_web::middleware::from_fn(restful::policy_auth))
                     .route(web::delete().to(delete_policy))
                     .route(web::get().to(get_policies)),
             )

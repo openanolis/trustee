@@ -10,14 +10,28 @@ policies, or manage RVPS. Outside Helm, set `TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY`
 to the PEM public key path. Missing or invalid keys deny management requests.
 Use TLS at the ingress before signing in or sending credentials.
 
-The RCAR handshake, attestation and resource retrieval retain their own
-protocol checks. With `insecure_key = true`, KBS accepts only tokens obtained
-from its server-side session. Keep the session cookie between requests.
-For detached tokens, set `insecure_key = false` and configure trusted AS
-certificates or JWK sets in KBS. The AS signing key must match that trust
-configuration. KBS and REST AS now default to ClusterIP. Migrate callers
-using direct load balancers before upgrading and restrict backend access
-to trusted workloads.
+The chart retains the KBS and REST AS intranet LoadBalancers. Restrict
+direct access to trusted networks. REST AS also checks administrator JWTs
+for all policy operations. Outside Helm, set `TRUSTEE_AS_ADMIN_PUBLIC_KEY`
+to the administrator public key path to enable this check.
+
+With the bundled AS, resource clients may use either the RCAR session
+cookie or an independent `Authorization: Bearer <attestation-jwt>` request.
+The KBS init container creates the `trustee-as-signer` Secret once per
+namespace. Both AS deployments sign with its P-256 leaf key. KBS mounts
+only the CA certificate and validates the token's signing chain. Restrict
+Secret access and back up the signing identity. Rotate it before the
+10-year certificate expiry by replacing the Secret and restarting AS and
+KBS together. Clients must re-attest after the first upgrade from an
+ephemeral signer or a signing identity rotation.
+
+For an external AS (`as_ip`), set `kbs.trustedAsSecretName` to a Secret
+containing the AS trust anchor as `ca.crt`. The AS must include the matching
+certificate chain in the token JWK. Without configured trust, KBS accepts
+only tokens from its server-side session. The 1.7.4-4 chart automatically
+updates stock 1.7.4 image tags for AS, REST AS, KBS and Gateway, including
+when using `helm upgrade --reuse-values`. If you mirror the images, copy
+the four updated tags first. Custom tags must contain matching builds.
 
 Both KBS and AS reject sample and sample-device evidence by default. Only
 isolated tests should enable `allow_sample_attestation` in the AS configuration
