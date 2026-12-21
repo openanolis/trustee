@@ -36,8 +36,15 @@ spec:
           imagePullPolicy: {{ .Values.as.image.pullPolicy }}
           command:
             - "/bin/bash"
-            - "-c"
-            - "ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf && grpc-as --socket 0.0.0.0:{{ .Values.as.service.port }} --config-file /etc/attestation-service/config.json"
+            - "-ec"
+            - |
+              {{- if .Values.policySnapshot }}
+              dir=/opt/confidential-containers/attestation-service/token/ear/policies/opa
+              mkdir -p "$dir"
+              cp /run/trustee-policy/*.rego "$dir/"
+              {{- end }}
+              ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf
+              exec grpc-as --socket 0.0.0.0:{{ .Values.as.service.port }} --config-file /etc/attestation-service/config.json
           env:
             - name: RUST_LOG
               value: {{ .Values.log_level }}
@@ -56,6 +63,11 @@ spec:
           resources:
             {{- toYaml .Values.as.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.policySnapshot }}
+            - name: policy-snapshot
+              mountPath: /run/trustee-policy
+              readOnly: true
+            {{- end }}
             {{- if not .Values.as_ip }}
             - name: as-signer
               mountPath: /run/trustee-as
@@ -90,6 +102,11 @@ spec:
           - svc.cluster.local
           - cluster.local
       volumes:
+        {{- if .Values.policySnapshot }}
+        - name: policy-snapshot
+          secret:
+            secretName: {{ printf "%s-as" .Values.policySnapshot | quote }}
+        {{- end }}
         {{- if not .Values.as_ip }}
         - name: as-signer
           secret:

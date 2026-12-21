@@ -33,6 +33,31 @@ updates stock 1.7.4 image tags for AS, REST AS, KBS and Gateway, including
 when using `helm upgrade --reuse-values`. If you mirror the images, copy
 the four updated tags first. Custom tags must contain matching builds.
 
+The 1.7.4 chart stores API-written policies in container filesystems.
+A plain Helm upgrade recreates these files from defaults. For customized
+policies, pause policy updates and verify the live KBS, gRPC AS and REST
+AS Rego against a trusted copy before migration. In particular, earlier
+REST AS versions exposed policy management without authentication.
+
+For the stock single-replica layout, run the following from a trusted
+admin host with access to the source pods and permission to create Secrets.
+Use the same kubeconfig and context for both kubectl and Helm.
+
+```bash
+tar -xOf trustee-1.7.4-4.tgz trustee/files/upgrade-1.7.4.sh > upgrade-1.7.4.sh
+bash upgrade-1.7.4.sh "$RELEASE" "$NAMESPACE" ./trustee-1.7.4-4.tgz
+```
+
+The script preserves Helm values, saves three Secrets and passes the
+prefix as `policySnapshot`. Set `HELM_POST_RENDERER` if needed.
+
+With `policySnapshot` set, KBS loads `<prefix>-kbs` (`policy.rego`),
+gRPC AS loads `<prefix>-as` and REST AS loads `<prefix>-asrestful`
+(`*.rego`, including `default.rego`). These Secrets seed writable copies
+on every container start. Keep the Secrets current when changing policies
+through the API. Restrict access and remove unused snapshots after the
+rollback window.
+
 Both KBS and AS reject sample and sample-device evidence by default. Only
 isolated tests should enable `allow_sample_attestation` in the AS configuration
 and in the KBS `[attestation_service]` section. Never reuse test signers in

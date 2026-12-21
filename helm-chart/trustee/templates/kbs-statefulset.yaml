@@ -37,9 +37,18 @@ spec:
           image: "{{ .Values.kbs.image.repository }}:{{ include "trustee.patchedTag" (list .Values.kbs.image.tag .Chart.Version) }}"
           imagePullPolicy: {{ .Values.kbs.image.pullPolicy }}
           command:
+            {{- if .Values.policySnapshot }}
+            - /bin/sh
+            - -ec
+            - |
+              mkdir -p /opt/confidential-containers/kbs
+              cp /run/trustee-policy/policy.rego /opt/confidential-containers/kbs/policy.rego
+              exec /usr/local/bin/kbs --config-file /etc/kbs/kbs-config.toml
+            {{- else }}
             - "/usr/local/bin/kbs"
             - "--config-file"
             - "/etc/kbs/kbs-config.toml"
+            {{- end }}
           env:
             - name: RUST_LOG
               value: {{ .Values.log_level }}
@@ -58,6 +67,11 @@ spec:
           resources:
             {{- toYaml .Values.kbs.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.policySnapshot }}
+            - name: policy-snapshot
+              mountPath: /run/trustee-policy
+              readOnly: true
+            {{- end }}
             - name: config
               mountPath: /etc/kbs
             {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
@@ -121,6 +135,11 @@ spec:
             - name: user-keys
               mountPath: /opt/confidential-containers/kbs/user-keys
       volumes:
+        {{- if .Values.policySnapshot }}
+        - name: policy-snapshot
+          secret:
+            secretName: {{ printf "%s-kbs" .Values.policySnapshot | quote }}
+        {{- end }}
         {{- if or (not .Values.as_ip) .Values.kbs.trustedAsSecretName }}
         - name: as-trust
           secret:

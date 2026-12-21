@@ -6,6 +6,9 @@ regionId:
 
 domainName:
 
+# Optional prefix of reviewed, per-service Rego Secrets from a 1.7.4 upgrade.
+policySnapshot: ""
+
 kbs:
   replicaCount: 1
   userKeysSecretName: kbs-auth-publickey

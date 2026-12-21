@@ -36,8 +36,15 @@ spec:
           imagePullPolicy: {{ .Values.asrestful.image.pullPolicy }}
           command:
             - "/bin/bash"
-            - "-c"
-            - "ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf && restful-as --socket 0.0.0.0:{{ .Values.asrestful.service.port }} --config-file /etc/attestation-service/config.json"
+            - "-ec"
+            - |
+              {{- if .Values.policySnapshot }}
+              dir=/opt/confidential-containers/attestation-service/token/ear/policies/opa
+              mkdir -p "$dir"
+              cp /run/trustee-policy/*.rego "$dir/"
+              {{- end }}
+              ln -sf /etc/sgx-config/sgx_default_qcnl.conf /etc/sgx_default_qcnl.conf
+              exec restful-as --socket 0.0.0.0:{{ .Values.asrestful.service.port }} --config-file /etc/attestation-service/config.json
           env:
             - name: TRUSTEE_AS_ADMIN_PUBLIC_KEY
               value: /run/trustee-admin/public.pub
@@ -58,6 +65,11 @@ spec:
           resources:
             {{- toYaml .Values.asrestful.resources | nindent 12 }}
           volumeMounts:
+            {{- if .Values.policySnapshot }}
+            - name: policy-snapshot
+              mountPath: /run/trustee-policy
+              readOnly: true
+            {{- end }}
             - name: admin-public-key
               mountPath: /run/trustee-admin
               readOnly: true
@@ -95,6 +107,11 @@ spec:
           - svc.cluster.local
           - cluster.local
       volumes:
+        {{- if .Values.policySnapshot }}
+        - name: policy-snapshot
+          secret:
+            secretName: {{ printf "%s-asrestful" .Values.policySnapshot | quote }}
+        {{- end }}
         - name: admin-public-key
           secret:
             secretName: {{ .Values.kbs.userKeysSecretName }}
