@@ -192,7 +192,7 @@ jobs:
 
       - name: Run cargo test
         run: |
-          sudo -E PATH="$PATH" -s cargo test -p attestation-service -p verifier
+          sudo -E PATH="$PATH" -s cargo test -p attestation-service -p verifier -p eventlog
           sudo -E PATH="$PATH" -s cargo test -p attestation-service --lib --no-default-features
           sudo -E PATH="$PATH" -s cargo test -p attestation-service --lib --no-default-features --features policy-artifact-server
           # RegoVM backend: runs the suspendable host-await path.
@@ -207,7 +207,7 @@ jobs:
 
       - name: Run cargo fmt check
         run: |
-          sudo -E PATH="$PATH" -s cargo fmt -p attestation-service -p verifier --check
+          sudo -E PATH="$PATH" -s cargo fmt -p attestation-service -p verifier -p eventlog --check
 
       - name: Run rust lint check
         run: |
