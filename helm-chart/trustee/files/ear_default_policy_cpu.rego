@@ -32,98 +32,89 @@ default file_system := 35
 
 ##### Common Helper Functions
 
-# Generic function to validate measurements for any platform and algorithm
-validate_boot_measurements(measurements_data) if {
-	some algorithm in {"SHA-1", "SHA-256", "SHA-384", "SM-3"}
-	components := ["grub", "shim", "initrd", "kernel"]
-	every component in components {
-		measurement_key := sprintf("measurement.%s.%s", [component, algorithm])
-		measurements_data[measurement_key] in data.reference[measurement_key]
+# The verifier emits the second claim only after explicit HTTP opt-in,
+# successful key matching and quote verification. It never implies TLS.
+registered_tpm(tpm) if {
+	tpm.registrar_verified == true
+}
+
+registered_tpm(tpm) if {
+	tpm.registrar_binding == "insecure-http"
+}
+
+# Identify images by the order of the replayed PCR streams. For a four
+# entry PCR4 the verifier also checks the firmware action and separator.
+tpm_boot_images(boot) if {
+	efi := boot.pcrs["4"]
+	images := boot.pcrs["9"]
+	is_array(efi)
+	count(efi) in {2, 4}
+	is_array(images)
+	count(images) == 2
+	approved_tpm_images(boot, count(efi) - 2, 0)
+}
+
+# Some TPMs also measure other EFI applications and GRUB configuration
+# files. Pin both complete ordered streams before selecting the image pairs.
+tpm_boot_images(boot) if {
+	boot.algorithm in {"SHA-256", "SHA-1"}
+	key := sprintf("tpm.boot_profiles.%s", [boot.algorithm])
+	profiles := data.reference[key]
+	is_array(profiles)
+	some profile in profiles
+	is_array(profile.pcr4)
+	is_array(profile.pcr9)
+	profile.pcr4 == boot.pcrs["4"]
+	profile.pcr9 == boot.pcrs["9"]
+	approved_tpm_images(boot, profile.shim_index, profile.kernel_index)
+}
+
+approved_tpm_images(boot, shim, kernel) if {
+	is_number(shim)
+	is_number(kernel)
+	components := {
+		"shim": boot.pcrs["4"][shim],
+		"grub": boot.pcrs["4"][shim + 1],
+		"kernel": boot.pcrs["9"][kernel],
+		"initrd": boot.pcrs["9"][kernel + 1],
+	}
+	count(components) == 4
+	every name, digest in components {
+		key := sprintf("measurement.%s.%s", [name, boot.algorithm])
+		approved := data.reference[key]
+		is_array(approved)
+		digest in approved
 	}
 }
 
-# Generic function to validate kernel cmdline for any platform and algorithm
-validate_kernel_cmdline(measurements_data, cmdline_data) if {
-	some algorithm in {"SHA-1", "SHA-256", "SHA-384", "SM-3"}
-	measurement_key := sprintf("measurement.kernel_cmdline.%s", [algorithm])
-	measurements_data[measurement_key] in data.reference[measurement_key]
+tpm_boot_config(boot) if {
+	# Images and the final command line must be approved in the same bank.
+	tpm_boot_images(boot)
+	boot.kernel_cmdline_digest in boot.pcrs["8"]
+	key := sprintf("measurement.kernel_cmdline.%s", [boot.algorithm])
+	approved := data.reference[key]
+	is_array(approved)
+	boot.kernel_cmdline_digest in approved
 }
 
-### The following functions are for parsing UEFI event logs
-### These functions are chosen when the related verifier is using `deps/eventlog`
-### crate
+# Only use components extracted from the replayed platform bank.
+approved_component(events, name) if {
+	some event in events
+	event.component == name
+	key := sprintf("measurement.%s.%s", [name, event.digests[0].alg])
+	approved := data.reference[key]
+	is_array(approved)
+	event.digests[0].digest in approved
+}
 
-# Parse grub algorithm and digest
-parse_grub(uefi_event_logs) := grub if {
-	some i, j
-	uefi_event_logs[i].type_name == "EV_EFI_BOOT_SERVICES_APPLICATION"
-	contains(uefi_event_logs[i].details.device_paths[j], "grub")
-	grub := {
-		"alg": uefi_event_logs[i].digests[0].alg,
-		"value": uefi_event_logs[i].digests[0].digest,
+validate_boot_measurements_uefi_event_log(events) if {
+	every name in ["shim", "grub", "kernel", "initrd"] {
+		approved_component(events, name)
 	}
 }
 
-# Parse shim algorithm and digest
-parse_shim(uefi_event_logs) := shim if {
-	some i, j
-	uefi_event_logs[i].type_name == "EV_EFI_BOOT_SERVICES_APPLICATION"
-	contains(uefi_event_logs[i].details.device_paths[j], "shim")
-	shim := {
-		"alg": uefi_event_logs[i].digests[0].alg,
-		"value": uefi_event_logs[i].digests[0].digest,
-	}
-}
-
-# Parse kernel algorithm and digest
-parse_kernel(uefi_event_logs) := kernel if {
-	some i
-	uefi_event_logs[i].type_name == "EV_IPL"
-	contains(uefi_event_logs[i].details.string, "Kernel")
-	kernel := {
-		"alg": uefi_event_logs[i].digests[0].alg,
-		"value": uefi_event_logs[i].digests[0].digest,
-	}
-}
-
-# Parse initrd algorithm and digest
-parse_initrd(uefi_event_logs) := initrd if {
-	some i
-	uefi_event_logs[i].type_name == "EV_IPL"
-	contains(uefi_event_logs[i].details.string, "Initrd")
-	initrd := {
-		"alg": uefi_event_logs[i].digests[0].alg,
-		"value": uefi_event_logs[i].digests[0].digest,
-	}
-}
-
-# Generic function to validate measurements for any platform and algorithm
-# that recorded via uefi eventlog format
-validate_boot_measurements_uefi_event_log(uefi_event_logs) if {
-	grub := parse_grub(uefi_event_logs)
-	shim := parse_shim(uefi_event_logs)
-	initrd := parse_initrd(uefi_event_logs)
-	kernel := parse_kernel(uefi_event_logs)
-	components := [
-		{"name": "grub", "value": grub.value, "alg": grub.alg},
-		{"name": "shim", "value": shim.value, "alg": shim.alg},
-		{"name": "initrd", "value": initrd.value, "alg": initrd.alg},
-		{"name": "kernel", "value": kernel.value, "alg": kernel.alg},
-	]
-	every component in components {
-		measurement_key := sprintf("measurement.%s.%s", [component.name, component.alg])
-		component.value in data.reference[measurement_key]
-	}
-}
-
-# Generic function to validate kernel cmdline for any platform and algorithm
-validate_kernel_cmdline_uefi(uefi_event_logs) if {
-	some prefix in ["grub_cmd linux", "kernel_cmdline", "grub_kernel_cmdline"]
-	some i
-	uefi_event_logs[i].type_name == "EV_IPL"
-	startswith(uefi_event_logs[i].details.string, prefix)
-	measurement_key := sprintf("measurement.kernel_cmdline.%s", [uefi_event_logs[i].digests[0].alg])
-	uefi_event_logs[i].digests[0].digest in data.reference[measurement_key]
+validate_kernel_cmdline_uefi(events) if {
+	approved_component(events, "kernel_cmdline")
 }
 
 # Only consume AAEL events whose payload and register were verified by the verifier.
@@ -180,7 +171,7 @@ file_system := 0 if {
 ##### TDX
 
 executables := 3 if {
-	validate_boot_measurements_uefi_event_log(input.tdx.uefi_event_logs)
+	validate_boot_measurements_uefi_event_log(input.tdx.verified_boot)
 }
 
 hardware := 2 if {
@@ -192,7 +183,7 @@ configuration := 2 if {
 	# TDATTRIBUTES is little-endian and DEBUG is bit 0.
 	regex.match("^[0-9a-f][02468ace][0-9a-f]{14}$", input.tdx.quote.body.td_attributes)
 	input.tdx.quote.body.xfam in data.reference["tdx.xfam"]
-	validate_kernel_cmdline_uefi(input.tdx.uefi_event_logs)
+	validate_kernel_cmdline_uefi(input.tdx.verified_boot)
 }
 
 file_system := 2 if {
@@ -202,15 +193,19 @@ file_system := 2 if {
 ##### TPM
 
 executables := 3 if {
-	validate_boot_measurements(input.tpm)
+	some boot in input.tpm.verified_boot
+	boot.algorithm in {"SHA-256", "SHA-1"}
+	tpm_boot_images(boot)
 }
 
 hardware := 2 if {
-	input.tpm.registrar_verified == true
+	registered_tpm(input.tpm)
 }
 
 configuration := 2 if {
-	validate_kernel_cmdline(input.tpm, input.tpm.kernel_cmdline)
+	some boot in input.tpm.verified_boot
+	boot.algorithm in {"SHA-256", "SHA-1"}
+	tpm_boot_config(boot)
 }
 
 file_system := 2 if {
@@ -219,10 +214,20 @@ file_system := 2 if {
 
 ##### Hygon TPM
 
-# The verifier confirms registration and the AAEL runtime PCR. Boot logs
-# remain informational until their measurements can be replayed.
+executables := 3 if {
+	some boot in input.hygontpm.verified_boot
+	boot.algorithm == "SM-3"
+	tpm_boot_images(boot)
+}
+
 hardware := 2 if {
-	input.hygontpm.registrar_verified == true
+	registered_tpm(input.hygontpm)
+}
+
+configuration := 2 if {
+	some boot in input.hygontpm.verified_boot
+	boot.algorithm == "SM-3"
+	tpm_boot_config(boot)
 }
 
 file_system := 2 if {
@@ -233,7 +238,7 @@ file_system := 2 if {
 
 executables := 3 if {
 	input.csv.measure in data.reference["csv.measurement"]
-	validate_boot_measurements_uefi_event_log(input.csv.uefi_event_logs)
+	validate_boot_measurements_uefi_event_log(input.csv.verified_boot)
 }
 
 # The serial comes from the guest. Match it and the verified CEK fingerprint
@@ -279,7 +284,7 @@ configuration := 2 if {
 	input.csv.policy.cek_version in numbers.range(0, 15)
 	input.csv.policy.api_major in numbers.range(0, 255)
 	input.csv.policy.api_minor in numbers.range(0, 255)
-	validate_kernel_cmdline_uefi(input.csv.uefi_event_logs)
+	validate_kernel_cmdline_uefi(input.csv.verified_boot)
 }
 
 file_system := 2 if {

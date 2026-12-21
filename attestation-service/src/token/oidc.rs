@@ -582,6 +582,41 @@ mod tests {
         AttestationTokenBroker,
     };
 
+    #[cfg(feature = "policy-rvps")]
+    #[tokio::test]
+    async fn default_oidc_policy_preserves_sample_allow_rule() {
+        use crate::policy_engine::{opa::OPAInMemory, PolicyEngine};
+
+        // Exercise the shipped policy even when an older default exists on disk.
+        let engine = OPAInMemory::with_raw_default_policy(
+            super::DEFAULT_POLICY,
+            super::DEFAULT_POLICY_ID,
+            crate::config::DEFAULT_ARTIFACT_SERVER_ADDRESS,
+        )
+        .unwrap();
+        for (input, expected) in [
+            (json!({"sample": {"claim": "claim1"}}), true),
+            (json!({}), false),
+            (json!({"tpm": {}}), false),
+            (json!({"hygontpm": {}}), false),
+        ] {
+            let result = engine
+                .evaluate(
+                    &input.to_string(),
+                    "default",
+                    vec!["allow".into()],
+                    crate::rvps::empty_test_resolver(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                result.rules_result.get("allow"),
+                Some(&json!(expected)),
+                "{input}"
+            );
+        }
+    }
+
     #[cfg(feature = "fs")]
     #[tokio::test]
     async fn test_issue_oidc_ephemeral_key() {
