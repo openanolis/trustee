@@ -836,6 +836,8 @@ pub async fn ecdsa_quote_verification(
     };
 
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    #[cfg(test)]
+    let now = super::FIXTURE_TIME.try_with(|ts| *ts).unwrap_or(now);
     let claims = QuoteVerifier::new_prod()
         .allow_debug(true)
         .allow_service_td(true)

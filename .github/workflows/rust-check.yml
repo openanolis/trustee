@@ -202,7 +202,7 @@ jobs:
 
       - name: Run pure-Rust TDX verifier tests
         run: |
-          sudo -E PATH="$PATH" -s cargo test -p verifier --no-default-features --features tdx-dcap-rust tdx::verify::native::tests
+          sudo -E PATH="$PATH" -s cargo test -p verifier --no-default-features --features tdx-dcap-rust tdx::
           sudo -E PATH="$PATH" -s cargo build -p attestation-service --bin restful-as --no-default-features --features restful-bin,all-verifier-rust,rvps-grpc
 
       - name: Run cargo fmt check

@@ -50,6 +50,13 @@ pub(crate) use native::ecdsa_quote_verification;
 #[cfg(feature = "tdx-dcap-rust")]
 pub use native::{dependency_statuses, set_pccs_url, set_pccs_urls};
 
+// An archived DCAP bundle has a finite validity window. Only the unit
+// test running in this scope gets a fixed verification time.
+#[cfg(all(test, feature = "tdx-dcap-rust"))]
+tokio::task_local! {
+    pub(super) static FIXTURE_TIME: u64;
+}
+
 #[cfg(test)]
 mod tests {
     use super::ecdsa_quote_verification;
