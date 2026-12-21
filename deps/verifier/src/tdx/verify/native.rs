@@ -197,8 +197,7 @@ impl CollateralCachePolicy {
         let refresh_after = if !expire_after.is_zero() && refresh_after >= expire_after {
             let adjusted = Duration::from_secs((expire_after.as_secs() / 2).max(1));
             warn!(
-                "dcap-qvl backend: refresh interval {:?} must be shorter than cache expiry {:?}; using {:?}",
-                refresh_after, expire_after, adjusted
+                "dcap-qvl backend: refresh interval {refresh_after:?} must be shorter than cache expiry {expire_after:?}; using {adjusted:?}"
             );
             adjusted
         } else {
