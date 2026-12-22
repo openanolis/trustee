@@ -1,0 +1,23 @@
+{
+  "trustee": "ee2915a6cb1f9b8a95175ca921ae047a106ae254",
+  "cargo_lock": "4347586ca5d9bdc07ea0015e5170028ac1b88f903836e5b67c3487ba12420e05",
+  "rust": "1.88.0",
+  "go": "1.25.7",
+  "dcap_qvl": "0.7.1",
+  "qvl_commit": "b7c1d3b8cb9479ae3c82d58da3924ea1b1065680",
+  "dcap_ffi": "1.22-4.al8",
+  "private_rtt_ms": [
+    0.076,
+    0.13,
+    0.401
+  ],
+  "sha256": {
+    "restful-as-rust": "b5f6925f2b4db3e80299523ebe15b43ba9a3b2c8743aa3433bf41ba408bdcc1e",
+    "grpc-as": "abadff29330f81e4ee5355b12cd2743a376a485917da247bfbe30186607c2d9e",
+    "kbs": "2162de56ef5de88463ef247f4529ecbce90e2d5ad8adce39b1931c73d20c912a",
+    "restful-as": "19ad5d28c99b64d556fb06f8af23922ae25c655470b9238cfda17dc5c273704d",
+    "grpc-as-rust": "a52f9638ede3c41ea83130d7aa280597b179853da0442a65dd65ce936a350a4e",
+    "kbs-rust": "f1f8a33b304cfa8987cdec77e6bfa3758a4cea52436f2059920fe4248e2b2df7",
+    "trustee-tdx-perf": "a1ae2f750d9eba0d1f67df4ed8b07c3de3fba2b18738d0e971783952989da138"
+  }
+}

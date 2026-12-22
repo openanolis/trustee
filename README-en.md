@@ -50,6 +50,10 @@ flowchart LR
     client-tool -- configures --> KBS
 ```
 
+## Performance
+
+The [TDX server performance snapshot (Chinese)](docs/performance_zh.md) compares the Rust and Intel DCAP FFI backends for attestation and key retrieval. See the [benchmark instructions](tools/tdx-bench/README.md) to reproduce the results.
+
 ## Build
 
 Use the following commands to build the container images for the Trustee components locally:
