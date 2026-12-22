@@ -1,8 +1,8 @@
-# 在两台主机上复测 Trustee TDX 服务端性能
+# Trustee TDX 双机压测
 
 [性能快照](../../docs/performance_zh.md)使用一台普通验证机和一台真实 Intel TDX 负载机。验证机不需要 TDX。两端使用同步的系统时钟，独占测试资源，所有场景串行运行。
 
-## 运行前
+## 环境要求
 
 | 位置 | 依赖 |
 | --- | --- |
@@ -42,7 +42,7 @@ sha256sum bin/*/* trustee-tdx-perf
 
 用 `readelf -d` 核对三份 FFI 产物均依赖 `libsgx_dcap_quoteverify.so.1`，三份 Rust 产物均无此依赖。构建路径、工具链或系统库变化可能改变摘要值。实测使用 systemd 为各进程分别设置缓存目录和 CPU 0–7 亲和性。下面的前台脚本提供同配置的复测入口，继承主机可用 CPU 集合。
 
-## 启动验证机
+## 验证端部署
 
 将本目录和 `bin/` 复制至专用验证机的新目录。下文所有命令都在各自主机的工具目录执行。设置 `SERVER_IP` 为验证机私网 IPv4，`PCCS_URL` 为以 `/sgx/certification/v4/` 结尾的 HTTPS URL。
 
@@ -67,7 +67,7 @@ mapfile -t pids < fixture/pids
 python3 sample.py "${pids[@]}" & sample_pid=$!
 ```
 
-## 在 TDX 负载机运行
+## 负载端压测
 
 负载机需 `trustee-tdx-perf`、`run-matrix.sh` 和 `sustain.sh`。使用可读写 TDX 设备、可读取 CCEL 的账号（实测均需 root），在空的输出目录开始。先做 12 组冒烟检查，再连续执行正式测试。每个套件创建独立目录，已有同名目录时退出。
 
