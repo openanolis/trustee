@@ -117,12 +117,18 @@ func (s *stack) start(name, binary string, args ...string) *service {
 	// An operator's environment must never redirect this isolated stack to a
 	// real resource backend or production Gateway database.
 	for _, variable := range os.Environ() {
-		if strings.HasPrefix(variable, "KBS_RESOURCE_") || strings.HasPrefix(variable, "TRUSTEE_STORAGE_") || strings.HasPrefix(variable, "TRUSTEE_GATEWAY_DATABASE_DSN=") || strings.HasPrefix(variable, "KBS_CONFIG_FILE=") {
+		if strings.HasPrefix(variable, "KBS_RESOURCE_") || strings.HasPrefix(variable, "TRUSTEE_STORAGE_") || strings.HasPrefix(variable, "TRUSTEE_GATEWAY_DATABASE_DSN=") || strings.HasPrefix(variable, "KBS_CONFIG_FILE=") || strings.HasPrefix(variable, "TRUSTEE_AS_ADMIN_PUBLIC_KEY=") || strings.HasPrefix(variable, "TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY=") {
 			continue
 		}
 		cmd.Env = append(cmd.Env, variable)
 	}
 	cmd.Env = append(cmd.Env, "RUST_LOG=error", "GIN_MODE=release", "TOKIO_WORKER_THREADS=2")
+	if binary == "restful-as" {
+		cmd.Env = append(cmd.Env, "TRUSTEE_AS_ADMIN_PUBLIC_KEY="+filepath.Join(s.dir, "admin.pub"))
+	}
+	if binary == "trustee-gateway" {
+		cmd.Env = append(cmd.Env, "TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY="+filepath.Join(s.dir, "admin.pub"))
+	}
 	cmd.Stdout, cmd.Stderr = log, log
 	require.NoError(s.t, cmd.Start(), "start %s", name)
 	p := &service{cmd: cmd, done: make(chan error, 1), name: name}
@@ -297,7 +303,7 @@ func newStack(t *testing.T, mode, backend string, shared bool) *stack {
 		rvpsConfig["storage_backend"] = storage
 		rvpsConfig["storage"] = map[string]any{"type": "SharedStore"}
 	}
-	s.asConfig = map[string]any{"work_dir": filepath.Join(s.dir, "as"), "challenge_key_path": s.challengePath,
+	s.asConfig = map[string]any{"allow_sample_attestation": true, "work_dir": filepath.Join(s.dir, "as"), "challenge_key_path": s.challengePath,
 		"attestation_token_broker": map[string]any{"type": "Simple", "issuer_name": "trustee-e2e", "duration_min": 5,
 			"policy_dir": filepath.Join(s.dir, "simple-policies"), "signer": map[string]any{"key_path": signerPath, "cert_path": s.certPath}}}
 	if shared {
@@ -343,7 +349,7 @@ func newStack(t *testing.T, mode, backend string, shared bool) *stack {
 		kbsConfig := map[string]any{"http_server": map[string]any{"insecure_http": true, "sockets": []string{kbsAddr}},
 			"admin":               map[string]any{"insecure_api": false, "auth_public_key": adminPath},
 			"attestation_token":   map[string]any{"insecure_key": false, "trusted_certs_paths": []string{caPath}},
-			"attestation_service": map[string]any{"type": "coco_as_grpc", "as_addr": "http://" + grpcAddr, "timeout": 120},
+			"attestation_service": map[string]any{"type": "coco_as_grpc", "allow_sample_attestation": true, "as_addr": "http://" + grpcAddr, "timeout": 120},
 			"policy_engine":       map[string]any{"policy_path": filepath.Join(s.dir, "resource-policy.rego")}, "plugins": []any{resource}}
 		if shared {
 			kbsConfig["storage_backend"] = storage
