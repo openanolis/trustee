@@ -1,0 +1,9 @@
+/trustee-tdx-perf
+/results/
+/__pycache__/
+/diagnostics/
+/runs.csv
+/fixture/
+/bin/
+/sustained/
+/sustained.csv
