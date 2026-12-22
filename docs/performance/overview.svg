@@ -1,67 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 660" width="1160" height="660" role="img">
-<title>Throughput at eight workers, median of three trials</title>
-<rect width="1160" height="660" fill="white"/>
-<g font-family="Arial, Helvetica, sans-serif">
-<text x="24.0" y="41.0" fill="#142f46" font-size="25" font-weight="700" text-anchor="start">TDX   /   Throughput at 8 concurrent workers</text>
-<text x="1130.0" y="40.0" fill="#445d70" font-size="19" font-weight="400" text-anchor="end">Successful operations per second</text>
-<line x1="24.0" y1="62.0" x2="1136.0" y2="62.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="335.0" y="98.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="middle">0</text>
-<line x1="335.0" y1="112.0" x2="335.0" y2="608.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="465.0" y="98.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="middle">750</text>
-<line x1="465.0" y1="112.0" x2="465.0" y2="608.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="595.0" y="98.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="middle">1,500</text>
-<line x1="595.0" y1="112.0" x2="595.0" y2="608.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="725.0" y="98.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="middle">2,250</text>
-<line x1="725.0" y1="112.0" x2="725.0" y2="608.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="855.0" y="98.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="middle">3,000</text>
-<line x1="855.0" y1="112.0" x2="855.0" y2="608.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="1012.0" y="98.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">Rust QVL</text>
-<text x="1132.0" y="98.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">DCAP FFI</text>
-<text x="24.0" y="149.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">AS · Signed challenge</text>
-<rect x="335" y="126" width="190.09" height="14" fill="#006caa"/>
-<text x="1012.0" y="149.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">1,096.66</text>
-<rect x="335" y="144" width="27.59" height="14" fill="#c45114"/>
-<text x="1132.0" y="149.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">159.16</text>
-<text x="24.0" y="211.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">AS · Rotating quotes</text>
-<rect x="335" y="188" width="225.77" height="14" fill="#006caa"/>
-<text x="1012.0" y="211.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">1,302.50</text>
-<rect x="335" y="206" width="36.72" height="14" fill="#c45114"/>
-<text x="1132.0" y="211.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">211.83</text>
-<line x1="24.0" y1="235.0" x2="1136.0" y2="235.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="24.0" y="273.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">Built-in · Attest</text>
-<rect x="335" y="250" width="206.90" height="14" fill="#006caa"/>
-<text x="1012.0" y="273.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">1,193.63</text>
-<rect x="335" y="268" width="32.69" height="14" fill="#c45114"/>
-<text x="1132.0" y="273.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">188.61</text>
-<text x="24.0" y="335.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">Built-in · Attest + GET</text>
-<rect x="335" y="312" width="139.08" height="14" fill="#006caa"/>
-<text x="1012.0" y="335.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">802.36</text>
-<rect x="335" y="330" width="28.91" height="14" fill="#c45114"/>
-<text x="1132.0" y="335.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">166.80</text>
-<line x1="24.0" y1="359.0" x2="1136.0" y2="359.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="24.0" y="397.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">gRPC · Attest</text>
-<rect x="335" y="374" width="123.60" height="14" fill="#006caa"/>
-<text x="1012.0" y="397.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">713.06</text>
-<rect x="335" y="392" width="35.49" height="14" fill="#c45114"/>
-<text x="1132.0" y="397.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">204.74</text>
-<text x="24.0" y="459.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">gRPC · Attest + GET</text>
-<rect x="335" y="436" width="119.20" height="14" fill="#006caa"/>
-<text x="1012.0" y="459.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">687.67</text>
-<rect x="335" y="454" width="33.27" height="14" fill="#c45114"/>
-<text x="1132.0" y="459.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">191.96</text>
-<line x1="24.0" y1="483.0" x2="1136.0" y2="483.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="24.0" y="521.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">GET only · Cookie</text>
-<rect x="335" y="498" width="468.43" height="14" fill="#006caa"/>
-<text x="1012.0" y="521.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">2,702.50</text>
-<rect x="335" y="516" width="480.77" height="14" fill="#c45114"/>
-<text x="1132.0" y="521.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">2,773.67</text>
-<text x="24.0" y="583.0" fill="#142f46" font-size="19" font-weight="600" text-anchor="start">GET only · Bearer</text>
-<rect x="335" y="560" width="449.14" height="14" fill="#006caa"/>
-<text x="1012.0" y="583.0" fill="#006caa" font-size="19" font-weight="700" text-anchor="end">2,591.17</text>
-<rect x="335" y="578" width="458.41" height="14" fill="#c45114"/>
-<text x="1132.0" y="583.0" fill="#c45114" font-size="19" font-weight="700" text-anchor="end">2,644.67</text>
-<line x1="24.0" y1="615.0" x2="1136.0" y2="615.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="24.0" y="644.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="start">Median of 3 runs</text>
-<text x="1132.0" y="644.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">GET only reuses prior authorization. No new quote is verified.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="576" viewBox="0 0 1160 576" role="img">
+<title>TDX | Throughput at 8 concurrent workers (ops/s)</title>
+<desc>Median of three trials. GET only reuses prior authorization, without quote verification.</desc>
+<rect width="1160" height="576" fill="white"/>
+<g font-family="Arial, Helvetica, sans-serif" font-variant="tabular-nums">
+<text x="580.0" y="25.0" fill="#181818" font-size="21" font-weight="400" text-anchor="middle">TDX | Throughput at 8 concurrent workers (ops/s)</text>
+<text x="300.0" y="62.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">0</text>
+<line x1="300.0" y1="76.0" x2="300.0" y2="566.0" stroke="#545454" stroke-width="1.2"/>
+<text x="442.0" y="62.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">750</text>
+<line x1="442.0" y1="76.0" x2="442.0" y2="566.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="584.0" y="62.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">1,500</text>
+<line x1="584.0" y1="76.0" x2="584.0" y2="566.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="726.0" y="62.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">2,250</text>
+<line x1="726.0" y1="76.0" x2="726.0" y2="566.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="868.0" y="62.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">3,000</text>
+<line x1="868.0" y1="76.0" x2="868.0" y2="566.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="1005.0" y="62.0" fill="#006bb2" font-size="18" font-weight="700" text-anchor="end">Rust QVL</text>
+<text x="1135.0" y="62.0" fill="#c64e00" font-size="18" font-weight="700" text-anchor="end">DCAP FFI</text>
+<text x="16.0" y="110.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">AS · Signed challenge</text>
+<rect x="300" y="88" width="207.64" height="14" fill="#006bb2"/>
+<text x="1005.0" y="110.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">1,096.66</text>
+<rect x="300" y="106" width="30.13" height="14" fill="#c64e00"/>
+<text x="1135.0" y="110.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">159.16</text>
+<text x="16.0" y="172.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">AS · Rotating quotes</text>
+<rect x="300" y="150" width="246.61" height="14" fill="#006bb2"/>
+<text x="1005.0" y="172.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">1,302.50</text>
+<rect x="300" y="168" width="40.11" height="14" fill="#c64e00"/>
+<text x="1135.0" y="172.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">211.83</text>
+<line x1="16.0" y1="197.0" x2="1140.0" y2="197.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="16.0" y="234.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">Built-in · Attest</text>
+<rect x="300" y="212" width="225.99" height="14" fill="#006bb2"/>
+<text x="1005.0" y="234.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">1,193.63</text>
+<rect x="300" y="230" width="35.71" height="14" fill="#c64e00"/>
+<text x="1135.0" y="234.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">188.61</text>
+<text x="16.0" y="296.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">Built-in · Attest + GET</text>
+<rect x="300" y="274" width="151.91" height="14" fill="#006bb2"/>
+<text x="1005.0" y="296.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">802.36</text>
+<rect x="300" y="292" width="31.58" height="14" fill="#c64e00"/>
+<text x="1135.0" y="296.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">166.80</text>
+<line x1="16.0" y1="321.0" x2="1140.0" y2="321.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="16.0" y="358.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">gRPC · Attest</text>
+<rect x="300" y="336" width="135.01" height="14" fill="#006bb2"/>
+<text x="1005.0" y="358.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">713.06</text>
+<rect x="300" y="354" width="38.76" height="14" fill="#c64e00"/>
+<text x="1135.0" y="358.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">204.74</text>
+<text x="16.0" y="420.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">gRPC · Attest + GET</text>
+<rect x="300" y="398" width="130.20" height="14" fill="#006bb2"/>
+<text x="1005.0" y="420.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">687.67</text>
+<rect x="300" y="416" width="36.34" height="14" fill="#c64e00"/>
+<text x="1135.0" y="420.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">191.96</text>
+<line x1="16.0" y1="445.0" x2="1140.0" y2="445.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<text x="16.0" y="482.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">GET only · Cookie</text>
+<rect x="300" y="460" width="511.67" height="14" fill="#006bb2"/>
+<text x="1005.0" y="482.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">2,702.50</text>
+<rect x="300" y="478" width="525.15" height="14" fill="#c64e00"/>
+<text x="1135.0" y="482.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">2,773.67</text>
+<text x="16.0" y="544.0" fill="#181818" font-size="19" font-weight="400" text-anchor="start">GET only · Bearer</text>
+<rect x="300" y="522" width="490.59" height="14" fill="#006bb2"/>
+<text x="1005.0" y="544.0" fill="#006bb2" font-size="19" font-weight="400" text-anchor="end">2,591.17</text>
+<rect x="300" y="540" width="500.72" height="14" fill="#c64e00"/>
+<text x="1135.0" y="544.0" fill="#c64e00" font-size="19" font-weight="400" text-anchor="end">2,644.67</text>
 </g>
 </svg>

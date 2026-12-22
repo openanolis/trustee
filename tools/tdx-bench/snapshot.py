@@ -17,21 +17,21 @@ P95 = 'p95_ms'
 BACKENDS = {'rust': 'Rust', 'ffi': 'FFI'}
 # Ordered by reader question, not by the execution order.
 SCENES = [
-    ('signed', 'as-verify-challenge', 'rest', 'AS 独立签名挑战', 'REST AS  /  Signed challenge',
+    ('signed', 'as-verify-challenge', 'rest', 'AS 独立签名挑战', 'REST AS | Signed challenge',
      '每个请求都有独立的签名挑战和绑定该挑战的 TDX Quote。只计一次 `POST /attestation`，包含挑战校验、证据验证、策略评估和签发 EAR。'),
-    ('raw', 'as-verify', 'rest', 'AS 轮转 32 份证据', 'REST AS  /  Rotating 32 quotes',
+    ('raw', 'as-verify', 'rest', 'AS 轮转 32 份证据', 'REST AS | Rotating 32 quotes',
      '每轮预采 32 份带随机绑定数据的真实 Quote，轮转提交，无签名挑战。每次仍执行验证和签发。两种负载的证据复用方式和批次边界不同，耗时之差无法单独归因于挑战校验。'),
-    ('attest', 'kbs-verify', 'builtin', '内置 AS 验证', 'KBS  /  Built-in AS  /  Attest',
+    ('attest', 'kbs-verify', 'builtin', '内置 AS 验证', 'KBS | Built-in AS | Attest',
      '计时前为每项准备独立的会话、nonce、临时密钥和 Quote。计时从提交 `POST /kbs/v0/attest` 到收到证明令牌，每个会话只提交一次。'),
-    ('get', 'kbs-verify-get', 'builtin', '内置 AS 验证后取钥', 'KBS  /  Built-in AS  /  Attest + GET',
+    ('get', 'kbs-verify-get', 'builtin', '内置 AS 验证后取钥', 'KBS | Built-in AS | Attest + GET',
      '同一操作先提交 `/attest`，再用新会话 GET 一份 32 B 资源。两个请求串行完成，合计一笔成功操作。'),
-    ('grpc-attest', 'kbs-verify', 'grpc', '同机 gRPC AS 验证', 'KBS  /  Local gRPC AS  /  Attest',
+    ('grpc-attest', 'kbs-verify', 'grpc', '同机 gRPC AS 验证', 'KBS | Local gRPC AS | Attest',
      'KBS 通过本机回环调用独立 AS。仅比较与内置 AS 共同测过的并发档。进程 CPU 和 RSS 包含两个进程。'),
-    ('grpc-get', 'kbs-verify-get', 'grpc', '同机 gRPC AS 验证后取钥', 'KBS  /  Local gRPC AS  /  Attest + GET',
+    ('grpc-get', 'kbs-verify-get', 'grpc', '同机 gRPC AS 验证后取钥', 'KBS | Local gRPC AS | Attest + GET',
      '与内置 AS 使用同一资源策略、加密算法和计时边界。部署方式同时改变进程、调度和通信路径。'),
-    ('cookie', 'kbs-session', 'builtin', '复用 Cookie 取钥', 'KBS  /  GET with session cookie',
+    ('cookie', 'kbs-session', 'builtin', '复用 Cookie 取钥', 'KBS | GET with session cookie',
      '每个工作协程在计时前完成一次证明，随后复用会话 Cookie。计时内只调用资源 GET。'),
-    ('bearer', 'kbs-bearer', 'builtin', '复用 Bearer 取钥', 'KBS  /  GET with bearer token',
+    ('bearer', 'kbs-bearer', 'builtin', '复用 Bearer 取钥', 'KBS | GET with bearer token',
      '每个工作协程在计时前取得证明令牌，随后通过 Authorization 头提交。两组 GET 的图例标识部署构建，窗口内均不再验证 Quote。'),
 ]
 
@@ -254,7 +254,7 @@ def generate(runs, meta, sustained):
         points = data[slug]
         levels = CASES[case, mode]
         series = [[points[c, b] for c in levels] for b in BACKENDS]
-        files[f'performance/{slug}.svg'] = chart(f'{letter}   /   {title}', series, levels)
+        files[f'performance/{slug}.svg'] = chart(f'Scenario {letter} | {title}', series, levels)
         summary = table('C 构建 次/s 均值 P50 P90 P95 P99 CPU% RSS 成功/失败', detail(points, levels))
         md.append(f"""### {letter}　{name}
 
