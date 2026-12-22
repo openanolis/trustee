@@ -1,56 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 390" width="1160" height="390" role="img"><title>Throughput variation over 60 seconds</title>
-<rect width="1160" height="390" fill="white"/>
-<g font-family="Arial, Helvetica, sans-serif">
-<text x="24.0" y="40.0" fill="#142f46" font-size="24" font-weight="700" text-anchor="start">REST AS   /   8 workers   /   Rotating 32 quotes</text>
-<line x1="24.0" y1="60.0" x2="1136.0" y2="60.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="24.0" y="89.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="start">Completed operations per second relative to each mean</text>
-<line x1="84.0" y1="316.0" x2="1112.0" y2="316.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="70.0" y="322.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">-4%</text>
-<line x1="84.0" y1="265.0" x2="1112.0" y2="265.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="70.0" y="271.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">-2%</text>
-<line x1="84.0" y1="214.0" x2="1112.0" y2="214.0" stroke="#8094a2" stroke-width="1.2"/>
-<text x="70.0" y="220.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">0%</text>
-<line x1="84.0" y1="163.0" x2="1112.0" y2="163.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="70.0" y="169.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">2%</text>
-<line x1="84.0" y1="112.0" x2="1112.0" y2="112.0" stroke="#dce5ea" stroke-width="1.2"/>
-<text x="70.0" y="118.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">4%</text>
-<text x="84.0" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">1</text>
-<text x="240.8" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">10</text>
-<text x="415.1" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">20</text>
-<text x="589.3" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">30</text>
-<text x="763.5" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">40</text>
-<text x="937.8" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">50</text>
-<text x="1112.0" y="343.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">60</text>
-<circle cx="810.0" cy="32.0" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<text x="830.0" y="39.0" fill="#142f46" font-size="19" font-weight="700" text-anchor="start">Rust QVL</text>
-<polyline points="84.0,241.3 101.4,243.2 118.8,233.5 136.3,227.6 153.7,239.3 171.1,249.1 188.5,229.6 206.0,231.5 223.4,215.9 240.8,217.9 258.2,231.5 275.7,215.9 293.1,225.7 310.5,227.6 327.9,208.2 345.4,219.8 362.8,217.9 380.2,208.2 397.6,204.3 415.1,217.9 432.5,215.9 449.9,208.2 467.3,202.3 484.7,221.8 502.2,208.2 519.6,210.1 537.0,214.0 554.4,215.9 571.9,210.1 589.3,214.0 606.7,215.9 624.1,198.4 641.6,208.2 659.0,208.2 676.4,212.1 693.8,204.3 711.3,210.1 728.7,214.0 746.1,206.2 763.5,208.2 780.9,215.9 798.4,212.1 815.8,206.2 833.2,206.2 850.6,208.2 868.1,206.2 885.5,206.2 902.9,204.3 920.3,215.9 937.8,200.4 955.2,200.4 972.6,212.1 990.0,208.2 1007.5,202.3 1024.9,202.3 1042.3,198.4 1059.7,196.5 1077.2,208.2 1094.6,210.1 1112.0,208.2" stroke="#006caa" stroke-width="2.7" fill="none"/>
-<circle cx="84.0" cy="241.3" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="171.1" cy="249.1" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="258.2" cy="231.5" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="345.4" cy="219.8" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="432.5" cy="215.9" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="519.6" cy="210.1" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="606.7" cy="215.9" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="693.8" cy="204.3" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="780.9" cy="215.9" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="868.1" cy="206.2" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="955.2" cy="200.4" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<circle cx="1042.3" cy="198.4" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
-<path d="M990.0 24.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<text x="1010.0" y="39.0" fill="#142f46" font-size="19" font-weight="700" text-anchor="start">DCAP FFI</text>
-<polyline points="84.0,268.3 101.4,195.9 118.8,268.3 136.3,159.7 153.7,292.4 171.1,220.0 188.5,159.7 206.0,220.0 223.4,135.6 240.8,195.9 258.2,195.9 275.7,171.8 293.1,171.8 310.5,159.7 327.9,232.1 345.4,171.8 362.8,220.0 380.2,183.9 397.6,208.0 415.1,147.7 432.5,195.9 449.9,244.1 467.3,183.9 484.7,232.1 502.2,232.1 519.6,183.9 537.0,268.3 554.4,232.1 571.9,147.7 589.3,292.4 606.7,208.0 624.1,208.0 641.6,232.1 659.0,232.1 676.4,244.1 693.8,208.0 711.3,208.0 728.7,280.3 746.1,195.9 763.5,232.1 780.9,244.1 798.4,171.8 815.8,208.0 833.2,195.9 850.6,232.1 868.1,220.0 885.5,256.2 902.9,232.1 920.3,220.0 937.8,195.9 955.2,183.9 972.6,220.0 990.0,183.9 1007.5,256.2 1024.9,195.9 1042.3,220.0 1059.7,268.3 1077.2,195.9 1094.6,280.3 1112.0,220.0" stroke="#c45114" stroke-width="2.7" fill="none" stroke-dasharray="8 4"/>
-<path d="M84.0 260.9l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M171.1 212.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M258.2 188.5l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M345.4 164.4l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M432.5 188.5l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M519.6 176.5l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M606.7 200.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M693.8 200.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M780.9 236.7l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M868.1 212.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M955.2 176.5l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<path d="M1042.3 212.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
-<text x="598.0" y="376.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">Elapsed time (s)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="344" viewBox="0 0 1160 344" role="img">
+<title>REST AS | 8 concurrent workers | Rotating 32 quotes</title>
+<desc>Per-second throughput relative to the mean of each backend over 60 seconds.</desc>
+<rect width="1160" height="344" fill="white"/>
+<g font-family="Arial, Helvetica, sans-serif" font-variant="tabular-nums">
+<text x="580.0" y="25.0" fill="#181818" font-size="21" font-weight="400" text-anchor="middle">REST AS | 8 concurrent workers | Rotating 32 quotes</text>
+<text x="580.0" y="56.0" fill="#181818" font-size="18" font-weight="700" text-anchor="middle">Throughput deviation from the mean (%)</text>
+<line x1="75.0" y1="75.0" x2="75.0" y2="279.0" stroke="#545454" stroke-width="1.2"/>
+<line x1="75.0" y1="279.0" x2="1145.0" y2="279.0" stroke="#545454" stroke-width="1.2"/>
+<line x1="70.0" y1="279.0" x2="75.0" y2="279.0" stroke="#545454" stroke-width="1.2"/>
+<text x="62.0" y="285.0" fill="#303030" font-size="17" font-weight="400" text-anchor="end">-4</text>
+<line x1="75.0" y1="228.0" x2="1145.0" y2="228.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<line x1="70.0" y1="228.0" x2="75.0" y2="228.0" stroke="#545454" stroke-width="1.2"/>
+<text x="62.0" y="234.0" fill="#303030" font-size="17" font-weight="400" text-anchor="end">-2</text>
+<line x1="75.0" y1="177.0" x2="1145.0" y2="177.0" stroke="#545454" stroke-width="1.2"/>
+<line x1="70.0" y1="177.0" x2="75.0" y2="177.0" stroke="#545454" stroke-width="1.2"/>
+<text x="62.0" y="183.0" fill="#303030" font-size="17" font-weight="400" text-anchor="end">0</text>
+<line x1="75.0" y1="126.0" x2="1145.0" y2="126.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<line x1="70.0" y1="126.0" x2="75.0" y2="126.0" stroke="#545454" stroke-width="1.2"/>
+<text x="62.0" y="132.0" fill="#303030" font-size="17" font-weight="400" text-anchor="end">2</text>
+<line x1="75.0" y1="75.0" x2="1145.0" y2="75.0" stroke="#e6e6e6" stroke-width="1.2"/>
+<line x1="70.0" y1="75.0" x2="75.0" y2="75.0" stroke="#545454" stroke-width="1.2"/>
+<text x="62.0" y="81.0" fill="#303030" font-size="17" font-weight="400" text-anchor="end">4</text>
+<line x1="75.0" y1="279.0" x2="75.0" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="75.0" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">1</text>
+<line x1="223.9" y1="279.0" x2="223.9" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="223.9" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">10</text>
+<line x1="389.3" y1="279.0" x2="389.3" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="389.3" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">20</text>
+<line x1="554.7" y1="279.0" x2="554.7" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="554.7" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">30</text>
+<line x1="720.2" y1="279.0" x2="720.2" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="720.2" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">40</text>
+<line x1="885.6" y1="279.0" x2="885.6" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="885.6" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">50</text>
+<line x1="1051.0" y1="279.0" x2="1051.0" y2="284.0" stroke="#545454" stroke-width="1.2"/>
+<text x="1051.0" y="302.0" fill="#303030" font-size="17" font-weight="400" text-anchor="middle">60</text>
+<polyline points="75.0,204.3 91.5,206.2 108.1,196.5 124.6,190.6 141.2,202.3 157.7,212.1 174.3,192.6 190.8,194.5 207.3,178.9 223.9,180.9 240.4,194.5 257.0,178.9 273.5,188.7 290.1,190.6 306.6,171.2 323.1,182.8 339.7,180.9 356.2,171.2 372.8,167.3 389.3,180.9 405.8,178.9 422.4,171.2 438.9,165.3 455.5,184.8 472.0,171.2 488.6,173.1 505.1,177.0 521.6,178.9 538.2,173.1 554.7,177.0 571.3,178.9 587.8,161.4 604.4,171.2 620.9,171.2 637.4,175.1 654.0,167.3 670.5,173.1 687.1,177.0 703.6,169.2 720.2,171.2 736.7,178.9 753.2,175.1 769.8,169.2 786.3,169.2 802.9,171.2 819.4,169.2 835.9,169.2 852.5,167.3 869.0,178.9 885.6,163.4 902.1,163.4 918.7,175.1 935.2,171.2 951.7,165.3 968.3,165.3 984.8,161.4 1001.4,159.5 1017.9,171.2 1034.5,173.1 1051.0,171.2" stroke="#006bb2" stroke-linejoin="round" stroke-width="2.7" fill="none"/>
+<circle cx="75.0" cy="204.3" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="157.7" cy="212.1" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="240.4" cy="194.5" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="323.1" cy="182.8" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="405.8" cy="178.9" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="488.6" cy="173.1" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="571.3" cy="178.9" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="654.0" cy="167.3" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="736.7" cy="178.9" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="819.4" cy="169.2" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="902.1" cy="163.4" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<circle cx="984.8" cy="161.4" r="4.2" fill="#006bb2" stroke="white" stroke-width="0.9"/>
+<polyline points="75.0,231.3 91.5,158.9 108.1,231.3 124.6,122.7 141.2,255.4 157.7,183.0 174.3,122.7 190.8,183.0 207.3,98.6 223.9,158.9 240.4,158.9 257.0,134.8 273.5,134.8 290.1,122.7 306.6,195.1 323.1,134.8 339.7,183.0 356.2,146.9 372.8,171.0 389.3,110.7 405.8,158.9 422.4,207.1 438.9,146.9 455.5,195.1 472.0,195.1 488.6,146.9 505.1,231.3 521.6,195.1 538.2,110.7 554.7,255.4 571.3,171.0 587.8,171.0 604.4,195.1 620.9,195.1 637.4,207.1 654.0,171.0 670.5,171.0 687.1,243.3 703.6,158.9 720.2,195.1 736.7,207.1 753.2,134.8 769.8,171.0 786.3,158.9 802.9,195.1 819.4,183.0 835.9,219.2 852.5,195.1 869.0,183.0 885.6,158.9 902.1,146.9 918.7,183.0 935.2,146.9 951.7,219.2 968.3,158.9 984.8,183.0 1001.4,231.3 1017.9,158.9 1034.5,243.3 1051.0,183.0" stroke="#c64e00" stroke-linejoin="round" stroke-width="2.7" fill="none" stroke-dasharray="7 3"/>
+<path d="M75.0 226.1l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M157.7 177.8l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M240.4 153.7l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M323.1 129.6l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M405.8 153.7l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M488.6 141.7l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M571.3 165.8l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M654.0 165.8l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M736.7 201.9l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M819.4 177.8l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M902.1 141.7l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<path d="M984.8 177.8l5.2 5.2 -5.2 5.2 -5.2 -5.2Z" fill="#c64e00" stroke="white" stroke-width="0.9"/>
+<line x1="1056.0" y1="171.2" x2="1065.0" y2="167.1" stroke="#006bb2" stroke-width="1.3"/>
+<text x="1068.0" y="172.1" fill="#006bb2" font-size="15" font-weight="400" text-anchor="start">Rust QVL</text>
+<line x1="1056.0" y1="183.0" x2="1065.0" y2="187.1" stroke="#c64e00" stroke-width="1.3"/>
+<text x="1068.0" y="192.1" fill="#c64e00" font-size="15" font-weight="400" text-anchor="start">DCAP FFI</text>
+<text x="563.0" y="331.0" fill="#181818" font-size="18" font-weight="400" text-anchor="middle">Elapsed time (s)</text>
 </g>
 </svg>
