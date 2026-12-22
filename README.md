@@ -105,6 +105,10 @@ Trustee当前所有的API均通过Trustee Gateway对外暴露，详情请参阅T
 
 - [Trustee Gateway API](trustee-gateway/trustee_gateway_api.md)
 
+## 性能
+
+[TDX 服务端性能快照](docs/performance_zh.md)对比纯 Rust 与 Intel DCAP FFI 后端，涵盖独立证明、验证后取钥及复用授权取钥。[复测步骤](tools/tdx-bench/README.md)
+
 ## 构建
 
 使用如下命令，在本地构建Trustee组件的容器镜像：

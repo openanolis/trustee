@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="692" viewBox="0 0 1160 692" role="img">
+<title>H   /   KBS  /  GET with bearer token</title>
+<desc>Each point is the median of three trials. Shading spans the minimum and maximum. Categories are equally spaced.</desc>
+<rect width="1160" height="692" fill="white"/>
+<g font-family="Arial, Helvetica, sans-serif" font-variant="tabular-nums">
+<text x="26.0" y="39.0" fill="#142f46" font-size="24" font-weight="700" text-anchor="start">H   /   KBS  /  GET with bearer token</text>
+<line x1="785.0" y1="31.0" x2="829.0" y2="31.0" stroke="#006caa" stroke-width="3.4"/>
+<circle cx="807.0" cy="31.0" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<text x="840.0" y="38.0" fill="#142f46" font-size="19" font-weight="700" text-anchor="start">Rust QVL</text>
+<line x1="965.0" y1="31.0" x2="1009.0" y2="31.0" stroke="#c45114" stroke-width="3.4" stroke-dasharray="9 5"/>
+<path d="M987.0 23.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<text x="1020.0" y="38.0" fill="#142f46" font-size="19" font-weight="700" text-anchor="start">DCAP FFI</text>
+<line x1="26.0" y1="60.0" x2="1134.0" y2="60.0" stroke="#dce5ea" stroke-width="1.2"/>
+<line x1="580.0" y1="83.0" x2="580.0" y2="622.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="27.0" y="106.0" fill="#142f46" font-size="22" font-weight="700" text-anchor="start">Throughput</text>
+<text x="466.0" y="106.0" fill="#445d70" font-size="19" font-weight="400" text-anchor="end">ops/s</text>
+<line x1="85.0" y1="310.0" x2="466.0" y2="310.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="72.0" y="316.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">0</text>
+<line x1="85.0" y1="265.0" x2="466.0" y2="265.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="271.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">750</text>
+<line x1="85.0" y1="220.0" x2="466.0" y2="220.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="226.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">1,500</text>
+<line x1="85.0" y1="175.0" x2="466.0" y2="175.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="181.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">2,250</text>
+<line x1="85.0" y1="130.0" x2="466.0" y2="130.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="136.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">3,000</text>
+<line x1="85.0" y1="310.0" x2="85.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="85.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">1</text>
+<line x1="212.0" y1="310.0" x2="212.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="212.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">8</text>
+<line x1="339.0" y1="310.0" x2="339.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="339.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">32</text>
+<line x1="466.0" y1="310.0" x2="466.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="466.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">64</text>
+<polygon fill="#006caa" fill-opacity=".115" points="85.0,274.9 212.0,154.5 339.0,178.9 466.0,177.4 466.0,182.8 339.0,180.2 212.0,156.1 85.0,275.1"/>
+<polygon fill="#c45114" fill-opacity=".115" points="85.0,273.8 212.0,150.5 339.0,170.6 466.0,172.4 466.0,176.4 339.0,176.0 212.0,153.2 85.0,274.0"/>
+<polyline points="85.0,275.1 212.0,154.5 339.0,179.6 466.0,179.9" stroke="#006caa" stroke-width="3.4" fill="none"/>
+<circle cx="85.0" cy="275.1" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="212.0" cy="154.5" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="339.0" cy="179.6" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="466.0" cy="179.9" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<polyline points="85.0,273.8 212.0,151.3 339.0,172.5 466.0,174.8" stroke="#c45114" stroke-width="3.4" fill="none" stroke-dasharray="9 5"/>
+<path d="M85.0 266.4l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M212.0 143.9l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M339.0 165.1l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M466.0 167.4l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<line x1="474.0" y1="174.8" x2="488.0" y2="165.3" stroke="#c45114" stroke-width="1.5"/>
+<text x="494.0" y="171.3" fill="#c45114" font-size="18" font-weight="700" text-anchor="start">2,253.8</text>
+<line x1="474.0" y1="179.9" x2="488.0" y2="189.3" stroke="#006caa" stroke-width="1.5"/>
+<text x="494.0" y="195.3" fill="#006caa" font-size="18" font-weight="700" text-anchor="start">2,168.7</text>
+<text x="607.0" y="106.0" fill="#142f46" font-size="22" font-weight="700" text-anchor="start">P95 latency</text>
+<text x="1046.0" y="106.0" fill="#445d70" font-size="19" font-weight="400" text-anchor="end">ms</text>
+<line x1="665.0" y1="310.0" x2="1046.0" y2="310.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="652.0" y="316.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">0</text>
+<line x1="665.0" y1="265.0" x2="1046.0" y2="265.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="271.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">10</text>
+<line x1="665.0" y1="220.0" x2="1046.0" y2="220.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="226.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">20</text>
+<line x1="665.0" y1="175.0" x2="1046.0" y2="175.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="181.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">30</text>
+<line x1="665.0" y1="130.0" x2="1046.0" y2="130.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="136.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">40</text>
+<line x1="665.0" y1="310.0" x2="665.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="665.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">1</text>
+<line x1="792.0" y1="310.0" x2="792.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="792.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">8</text>
+<line x1="919.0" y1="310.0" x2="919.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="919.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">32</text>
+<line x1="1046.0" y1="310.0" x2="1046.0" y2="315.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="1046.0" y="336.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">64</text>
+<polygon fill="#006caa" fill-opacity=".115" points="665.0,302.0 792.0,294.1 919.0,236.3 1046.0,163.8 1046.0,170.7 919.0,238.0 792.0,294.5 665.0,302.0"/>
+<polygon fill="#c45114" fill-opacity=".115" points="665.0,302.2 792.0,294.0 919.0,238.7 1046.0,171.2 1046.0,176.5 919.0,242.7 792.0,294.7 665.0,302.3"/>
+<polyline points="665.0,302.0 792.0,294.3 919.0,237.5 1046.0,165.3" stroke="#006caa" stroke-width="3.4" fill="none"/>
+<circle cx="665.0" cy="302.0" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="792.0" cy="294.3" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="919.0" cy="237.5" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="1046.0" cy="165.3" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<polyline points="665.0,302.2 792.0,294.7 919.0,241.6 1046.0,173.0" stroke="#c45114" stroke-width="3.4" fill="none" stroke-dasharray="9 5"/>
+<path d="M665.0 294.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M792.0 287.3l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M919.0 234.2l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M1046.0 165.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<line x1="1054.0" y1="165.3" x2="1068.0" y2="157.2" stroke="#006caa" stroke-width="1.5"/>
+<text x="1074.0" y="163.2" fill="#006caa" font-size="18" font-weight="700" text-anchor="start">32.2</text>
+<line x1="1054.0" y1="173.0" x2="1068.0" y2="181.2" stroke="#c45114" stroke-width="1.5"/>
+<text x="1074.0" y="187.2" fill="#c45114" font-size="18" font-weight="700" text-anchor="start">30.4</text>
+<text x="27.0" y="391.0" fill="#142f46" font-size="22" font-weight="700" text-anchor="start">Process CPU</text>
+<text x="466.0" y="391.0" fill="#445d70" font-size="19" font-weight="400" text-anchor="end">%</text>
+<line x1="85.0" y1="595.0" x2="466.0" y2="595.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="72.0" y="601.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">0</text>
+<line x1="85.0" y1="550.0" x2="466.0" y2="550.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="556.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">150</text>
+<line x1="85.0" y1="505.0" x2="466.0" y2="505.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="511.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">300</text>
+<line x1="85.0" y1="460.0" x2="466.0" y2="460.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="466.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">450</text>
+<line x1="85.0" y1="415.0" x2="466.0" y2="415.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="72.0" y="421.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">600</text>
+<line x1="85.0" y1="595.0" x2="85.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="85.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">1</text>
+<line x1="212.0" y1="595.0" x2="212.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="212.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">8</text>
+<line x1="339.0" y1="595.0" x2="339.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="339.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">32</text>
+<line x1="466.0" y1="595.0" x2="466.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="466.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">64</text>
+<polygon fill="#006caa" fill-opacity=".115" points="85.0,569.5 212.0,447.0 339.0,472.4 466.0,469.9 466.0,475.6 339.0,473.9 212.0,448.4 85.0,569.5"/>
+<polygon fill="#c45114" fill-opacity=".115" points="85.0,569.7 212.0,449.9 339.0,470.6 466.0,471.5 466.0,476.3 339.0,475.8 212.0,452.5 85.0,569.8"/>
+<polyline points="85.0,569.5 212.0,447.4 339.0,473.4 466.0,472.3" stroke="#006caa" stroke-width="3.4" fill="none"/>
+<circle cx="85.0" cy="569.5" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="212.0" cy="447.4" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="339.0" cy="473.4" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="466.0" cy="472.3" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<polyline points="85.0,569.7 212.0,450.7 339.0,472.2 466.0,474.0" stroke="#c45114" stroke-width="3.4" fill="none" stroke-dasharray="9 5"/>
+<path d="M85.0 562.3l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M212.0 443.3l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M339.0 464.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M466.0 466.6l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<line x1="474.0" y1="472.3" x2="488.0" y2="461.1" stroke="#006caa" stroke-width="1.5"/>
+<text x="494.0" y="467.1" fill="#006caa" font-size="18" font-weight="700" text-anchor="start">409.0</text>
+<line x1="474.0" y1="474.0" x2="488.0" y2="485.1" stroke="#c45114" stroke-width="1.5"/>
+<text x="494.0" y="491.1" fill="#c45114" font-size="18" font-weight="700" text-anchor="start">403.4</text>
+<text x="607.0" y="391.0" fill="#142f46" font-size="22" font-weight="700" text-anchor="start">Sampled RSS</text>
+<text x="1046.0" y="391.0" fill="#445d70" font-size="19" font-weight="400" text-anchor="end">MiB</text>
+<line x1="665.0" y1="595.0" x2="1046.0" y2="595.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="652.0" y="601.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">0</text>
+<line x1="665.0" y1="550.0" x2="1046.0" y2="550.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="556.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">300</text>
+<line x1="665.0" y1="505.0" x2="1046.0" y2="505.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="511.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">600</text>
+<line x1="665.0" y1="460.0" x2="1046.0" y2="460.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="466.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">900</text>
+<line x1="665.0" y1="415.0" x2="1046.0" y2="415.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="652.0" y="421.0" fill="#445d70" font-size="17" font-weight="400" text-anchor="end">1,200</text>
+<line x1="665.0" y1="595.0" x2="665.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="665.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">1</text>
+<line x1="792.0" y1="595.0" x2="792.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="792.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">8</text>
+<line x1="919.0" y1="595.0" x2="919.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="919.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">32</text>
+<line x1="1046.0" y1="595.0" x2="1046.0" y2="600.0" stroke="#92a6b4" stroke-width="1.2"/>
+<text x="1046.0" y="621.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="middle">64</text>
+<polygon fill="#006caa" fill-opacity=".115" points="665.0,450.2 792.0,450.2 919.0,450.2 1046.0,450.1 1046.0,453.9 919.0,454.2 792.0,454.2 665.0,454.2"/>
+<polygon fill="#c45114" fill-opacity=".115" points="665.0,438.2 792.0,438.2 919.0,438.2 1046.0,438.2 1046.0,438.7 919.0,438.2 792.0,438.2 665.0,438.2"/>
+<polyline points="665.0,450.2 792.0,450.2 919.0,450.2 1046.0,450.2" stroke="#006caa" stroke-width="3.4" fill="none"/>
+<circle cx="665.0" cy="450.2" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="792.0" cy="450.2" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="919.0" cy="450.2" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<circle cx="1046.0" cy="450.2" r="6.1" fill="#006caa" stroke="white" stroke-width="1.6"/>
+<polyline points="665.0,438.2 792.0,438.2 919.0,438.2 1046.0,438.2" stroke="#c45114" stroke-width="3.4" fill="none" stroke-dasharray="9 5"/>
+<path d="M665.0 430.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M792.0 430.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M919.0 430.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<path d="M1046.0 430.8l7.4 7.4 -7.4 7.4 -7.4 -7.4Z" fill="#c45114" stroke="white" stroke-width="1.6"/>
+<line x1="1054.0" y1="438.2" x2="1068.0" y2="432.2" stroke="#c45114" stroke-width="1.5"/>
+<text x="1074.0" y="438.2" fill="#c45114" font-size="18" font-weight="700" text-anchor="start">1,045.3</text>
+<line x1="1054.0" y1="450.2" x2="1068.0" y2="456.2" stroke="#006caa" stroke-width="1.5"/>
+<text x="1074.0" y="462.2" fill="#006caa" font-size="18" font-weight="700" text-anchor="start">965.2</text>
+<line x1="26.0" y1="642.0" x2="1134.0" y2="642.0" stroke="#dce5ea" stroke-width="1.2"/>
+<text x="26.0" y="674.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="start">Concurrent workers</text>
+<text x="1134.0" y="674.0" fill="#445d70" font-size="18" font-weight="400" text-anchor="end">Median of 3 runs   /   band: min–max</text>
+</g>
+</svg>
