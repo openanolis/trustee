@@ -215,7 +215,7 @@ def generate(runs, meta, sustained):
 | Intel DCAP FFI | `tdx-dcap-ffi`，动态链接 `libsgx_dcap_quoteverify`，libtdx-verify {meta['dcap_ffi']}。两种后端使用同一地域私网 PCCS |
 | 策略与资源 | 默认 EAR 策略，空 LocalFs RVPS，KBS 内存会话。专用[测试策略](../tools/tdx-bench/resource-policy.rego)仅按 TDX 硬件评估与路径放行 32 B 测试资源。未配置镜像参考值 |
 
-## 8 并发时，每秒能完成多少次证明或取钥
+## 8 并发性能概览
 
 每轮用成功操作数除以实测秒数。下表取三轮中位数，P95 单位为 ms。C8 表示 8 个闭环工作协程。一次验证后取钥包含两次 HTTP 请求。最后两行复用已有授权，不产生新的 Quote 验证。
 
@@ -225,24 +225,24 @@ def generate(runs, meta, sustained):
 
 共计 {len(runs)} 个窗口，{total:,} 次成功、{failed:,} 次失败。其中 {total-reused:,} 次包含 Quote 验证，{reused:,} 次只取钥。含取钥的 {released:,} 份成功响应均在计时后完成 JWE 认证解密和逐字节比对。
 
-### 增加并发或切换部署后，吞吐与延迟怎样变化
+### 并发与部署差异
 
 {observations(data)}
 
-## 如何读图
+## 测试口径
 
 - **计时边界**　客户端从发起请求计到收完响应并完成必要的协议解析，包含私网往返。挑战申请、生成密钥与 Quote、客户端解密均在窗口外。证明成功要求 HTTP 200 和令牌格式正确，客户端未独立验签 EAR。
 - **负载**　C 表示闭环工作协程总数。一次性证明批次在 C1 为 256 项，其余档为 1,024 项，计到最后一项完成。证据轮转和复用取钥每轮预热 2 秒、计时 6 秒，另有 {outside:,} 项在窗口结束后完成，已剔除。
 - **统计**　横轴按实测档位等距排列，点为各指标三轮中位数，阴影覆盖最小至最大值。每轮按成功样本最近秩计算分位数。表中延迟均为 ms，成功/失败列为三轮合计。
 - **资源**　每 100 ms 采集进程 CPU 时间和 RSS。100% CPU 表示一个逻辑核。RSS 为各轮窗内采样最大值的中位数（MiB），同机 gRPC 先按同一时刻求和。冒烟检查后复用服务进程，RSS 包括此前留下的会话和缓存。
 
-## 延迟预算下的实测吞吐
+## 延迟预算与吞吐
 
 下表按每秒成功操作数选择已测档位，写作「次/秒 · 并发」。50 ms 与 100 ms 为示例预算，要求三轮 P95 均达标且无失败。横线表示没有满足条件的实测档。短批次结果不能替代持续负载的容量验证。
 
 {capacity(data)}
 
-## 各场景实测"""]
+## 分场景实测"""]
     labels = ('AS · Signed challenge', 'AS · Rotating quotes',
               'Built-in · Attest', 'Built-in · Attest + GET',
               'gRPC · Attest', 'gRPC · Attest + GET',
@@ -269,7 +269,7 @@ def generate(runs, meta, sustained):
                 for k in ('attest', 'get')] for c in (8, 32, 64) for b in BACKENDS]
     files['performance/deployment.svg'] = deployment(changes)
     steady, files['performance/stability.svg'] = long_run(sustained)
-    md.append(f"""## 相同并发下切换 KBS 部署方式
+    md.append(f"""## KBS 部署对比
 
 吞吐单位为次/秒。变化以同一后端、同一并发的内置 AS 为基准。
 
@@ -277,13 +277,13 @@ def generate(runs, meta, sustained):
 
 {comparisons(data)}
 
-### 验证与取钥各花多少时间
+### 验证与取钥耗时
 
 各阶段取自同一笔验证后取钥操作，单位为 ms。验证阶段计到收完 HTTP 响应，令牌解析和阶段切换计入总耗时，各列独立取三轮中位数。
 
 {split(data)}
 
-## 60 秒内的吞吐波动
+## 60 秒吞吐波动
 
 主矩阵结束后，分别用 8 个协程轮转 32 份证据，预热 3 秒，各测一轮。下表单列统计。P95 从整轮请求计算，变异系数为每秒成功数的总体标准差除以均值。
 
