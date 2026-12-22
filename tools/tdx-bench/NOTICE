@@ -1,0 +1,7 @@
+The TDX ioctl and QGS framing in tdx.go follows report.go and qgs.go in
+attester-go. This benchmark adapts the framing to a standalone Go client.
+
+Copyright (c) 2024 Alibaba Cloud
+SPDX-License-Identifier: Apache-2.0
+
+https://github.com/inclavare-containers/guest-components/tree/324018cee44a7c2b5e80ca15cc46a03507df4fbf/attestation-agent/attester-go/platform/tdx
