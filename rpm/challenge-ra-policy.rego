@@ -52,12 +52,24 @@ tpm_boot_config(boot) if {
 	boot.kernel_cmdline_digest in approved
 }
 
+# Older CSV enrollments use SM3. Keep that list authoritative when present:
+# a shared RVPS may already use SM-3 for a different Hygon TPM baseline.
+uefi_boot_references(name, alg) := legacy if {
+	alg in {"SM3", "SM-3"}
+	key := sprintf("measurement.%s.SM3", [name])
+	legacy := data.reference[key]
+	legacy != null
+} else := approved if {
+	suffix := object.get({"SM3": "SM-3"}, alg, alg)
+	key := sprintf("measurement.%s.%s", [name, suffix])
+	approved := data.reference[key]
+}
+
 # Only use components extracted from the replayed platform bank.
 approved_component(events, name) if {
 	some event in events
 	event.component == name
-	key := sprintf("measurement.%s.%s", [name, event.digests[0].alg])
-	approved := data.reference[key]
+	approved := uefi_boot_references(name, event.digests[0].alg)
 	is_array(approved)
 	event.digests[0].digest in approved
 }

@@ -68,7 +68,11 @@ attestation-agent-client get-token --token-type kbs
 }
 ```
 
-默认 EAR 策略从 `verified_boot` 读取启动度量，从 `verified_aael` 读取文件事件。RVPS 的算法后缀区分平台。普通 TPM 使用 `SHA-256` 或 `SHA-1`，海光 TPM 使用 `SM-3`，TDX 使用 `SHA-384`，海光 CSV v2 使用 `SM3`。旧版 `trustiflux-baseline` 跳过海光 TPM 启动值时，需单独登记上述五项 `SM-3` 参考值。升级步骤见[启动度量与参考值](../attestation-service/docs/policy.md#boot-measurement-reference-values)。
+默认 EAR 策略从 `verified_boot` 读取启动度量，从 `verified_aael` 读取文件事件。新登记的五项启动参考值中，普通 TPM 使用 `SHA-256` 或 `SHA-1`，TDX 使用 `SHA-384`，海光 TPM 和 CSV v2 统一使用 `SM-3`。
+
+已有 RVPS 配置无需修改。CSV 按组件优先使用旧键（如 `measurement.kernel.SM3`），只有查询结果为 `null` 时才使用 `measurement.kernel.SM-3`。旧键为空数组或摘要不匹配时，校验失败。海光 TPM 始终使用 `SM-3`。旧键删除或过期后，两种平台会共用该组件的 `SM-3` 列表。
+
+为 CSV 登记新键前，先更新实际生效的证明策略。如果 `trustiflux-baseline` 跳过海光 TPM 启动值，需单独登记上述五项 `SM-3` 参考值。升级步骤见[启动度量与参考值](../attestation-service/docs/policy.md#boot-measurement-reference-values)。
 
 OpenAnolis提供了一个简单易用的工具[cryptpilot](https://github.com/openanolis/cryptpilot)，用于对一个系统镜像一键计算出上述启动度量值的参考值（包括grub、shim、initrd、kernel、kernel_cmdline），具体方式参见文档[reference.md](./reference.md).
 

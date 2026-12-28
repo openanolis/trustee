@@ -122,7 +122,19 @@ under `measurement.<component>.<algorithm>`. Use one key each for `shim`,
 | `tpm` | `SHA-256` or `SHA-1` | Quoted PCR4, PCR8 and PCR9. Files require SHA-256 PCR16 or PCR17. |
 | `hygontpm` | `SM-3` | SM3 bank (TCG ID `0x0012`). Same boot PCRs. Files use SM3 PCR16 or PCR17. |
 | `tdx` | `SHA-384` | CCEL indices 2 and 3 map to RTMR1 and RTMR2. Files use RTMR3. Register `tdx.xfam` and disable debug. |
-| `csv` (report v2) | `SM3` | CCEL indices 2 and 3 map to RTMR2 and RTMR3. Files use RTMR4. Register `csv.measurement` and [`csv.profiles`](#hygon-csv-enrollment). |
+| `csv` (report v2) | `SM-3` | CCEL indices 2 and 3 map to RTMR2 and RTMR3. Files use RTMR4. Register `csv.measurement` and [`csv.profiles`](#hygon-csv-enrollment). |
+
+Use `SM-3` for new Hygon TPM and CSV v2 boot references. CSV evidence
+still reports `SM3` in the CCEL. For each of the five components, CSV
+uses the legacy key (for example, `measurement.kernel.SM3`) if RVPS
+returns a non-null value. Only a missing or null result selects
+`measurement.kernel.SM-3`. An empty list, a malformed value or a digest
+mismatch fails that check. Hygon TPM always uses `SM-3`.
+
+Existing deployments need no RVPS migration. If both keys exist, CSV and
+Hygon TPM keep separate lists. Removing or expiring the legacy key makes
+CSV use the shared list, so check its contents first. Update any persisted
+appraisal policies before enrolling new `SM-3` keys for CSV.
 
 For both TPM types, the verifier checks the quote signature, signed bank,
 PCR selection and aggregate digest. Boot appraisal requires PCRs 0–23 and

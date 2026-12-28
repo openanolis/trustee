@@ -693,29 +693,92 @@ mod tests {
             }
         }
 
+        fn uefi_boot(tee: &str, alg: &str) -> (Value, Value) {
+            let mut refs = references(tee, alg);
+            let mut claims = if tee == "tdx" {
+                refs["tdx.xfam"] = json!(["approved"]);
+                json!({"quote": {
+                    "header": {"tee_type": "81000000", "vendor_id": "939a7233f79c4ca9940a0db3957f0607"},
+                    "body": {"td_attributes": "0000000000000000", "xfam": "approved"}
+                }})
+            } else {
+                refs["csv.profiles"] = json!([csv_profile()]);
+                refs["csv.measurement"] = json!(["launch"]);
+                let mut csv = csv_profile();
+                csv["version"] = json!("2");
+                csv["measure"] = json!("launch");
+                csv
+            };
+            claims["verified_boot"] = json!(COMPONENTS.map(|component| json!({
+                "component": component,
+                "digests": [{"alg": alg, "digest": component}]
+            })));
+            claims["verified_aael"] = file_events();
+            (claims, refs)
+        }
+
+        #[tokio::test]
+        async fn csv_sm3_boot_reference_compatibility() {
+            let (_, canonical) = uefi_boot("csv", "SM-3");
+            let (_, legacy) = uefi_boot("csv", "SM3");
+            for (template, policy) in EAR_POLICIES
+                .into_iter()
+                .chain([("oidc", crate::token::oidc::DEFAULT_POLICY)])
+            {
+                let csv = Appraisal::new("csv", template, policy);
+                // The OIDC template leaves CSV file appraisal disabled.
+                let file = if template == "oidc" { 35 } else { 2 };
+                let valid = [2, 2, 3, file];
+                for alg in ["SM3", "SM-3"] {
+                    let (claims, _) = uefi_boot("csv", alg);
+                    csv.check("canonical keys", &claims, &canonical, valid)
+                        .await;
+                    csv.check("legacy keys", &claims, &legacy, valid).await;
+
+                    // Existing shared RVPS deployments can have distinct CSV and TPM lists.
+                    let mut mixed = canonical.clone();
+                    mixed["measurement.kernel.SM-3"] = json!(["tpm-only"]);
+                    mixed["measurement.kernel.SM3"] = json!(["kernel"]);
+                    csv.check("mixed keys", &claims, &mixed, valid).await;
+                    for invalid in [json!(["other"]), json!([]), json!("kernel")] {
+                        let mut refs = canonical.clone();
+                        refs["measurement.kernel.SM3"] = invalid;
+                        csv.check("no union on mismatch", &claims, &refs, [2, 2, 33, file])
+                            .await;
+                    }
+                    if template != "rpm" {
+                        mixed["measurement.kernel_cmdline.SM3"] = json!(["other"]);
+                        csv.check("wrong legacy cmdline", &claims, &mixed, [2, 36, 3, file])
+                            .await;
+                    }
+                }
+
+                let tpm = Appraisal::new("hygontpm", template, policy);
+                let claims = json!({
+                    "registrar_verified": true, "verified_boot": [tpm_bank("SM-3")], "verified_aael": file_events()
+                });
+                let mut refs = references("hygontpm", "SM-3");
+                refs["measurement.kernel.SM3"] = json!(["csv-only"]);
+                tpm.check("TPM keeps its own list", &claims, &refs, APPROVED)
+                    .await;
+                refs["measurement.kernel.SM3"] = json!(["kernel"]);
+                refs.as_object_mut()
+                    .unwrap()
+                    .remove("measurement.kernel.SM-3");
+                tpm.check(
+                    "TPM rejects CSV-only references",
+                    &claims,
+                    &refs,
+                    INVALID_TPM_IMAGES,
+                )
+                .await;
+            }
+        }
+
         #[tokio::test]
         async fn tdx_and_csv_ear_require_replayed_boot_components() {
             for (tee, alg) in [("tdx", "SHA-384"), ("csv", "SM3")] {
-                let mut refs = references(tee, alg);
-                let mut claims = if tee == "tdx" {
-                    refs["tdx.xfam"] = json!(["approved"]);
-                    json!({"quote": {
-                        "header": {"tee_type": "81000000", "vendor_id": "939a7233f79c4ca9940a0db3957f0607"},
-                        "body": {"td_attributes": "0000000000000000", "xfam": "approved"}
-                    }})
-                } else {
-                    refs["csv.profiles"] = json!([csv_profile()]);
-                    refs["csv.measurement"] = json!(["launch"]);
-                    let mut csv = csv_profile();
-                    csv["version"] = json!("2");
-                    csv["measure"] = json!("launch");
-                    csv
-                };
-                claims["verified_boot"] = json!(COMPONENTS.map(|component| json!({
-                    "component": component,
-                    "digests": [{"alg": alg, "digest": component}]
-                })));
-                claims["verified_aael"] = file_events();
+                let (claims, refs) = uefi_boot(tee, alg);
                 for (template, policy) in EAR_POLICIES {
                     let ear = Appraisal::new(tee, template, policy);
                     ear.check("complete boot", &claims, &refs, APPROVED).await;
