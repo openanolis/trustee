@@ -310,6 +310,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASGrpc(
                     crate::attestation::coco::grpc::GrpcConfig {
+                        allow_sample_attestation: false,
                         as_addr: "http://127.0.0.1:50001".into(),
                         pool_size: 100,
                     },
@@ -353,6 +354,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASBuiltIn(
                     attestation_service::config::Config {
+                        allow_sample_attestation: false,
                         storage_backend: None,
                         work_dir: "/opt/coco/attestation-service".into(),
                         rvps_config: RvpsConfig::GrpcRemote(RvpsRemoteConfig {
@@ -400,6 +402,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASGrpc(
                     crate::attestation::coco::grpc::GrpcConfig {
+                        allow_sample_attestation: false,
                         as_addr: "http://as:50004".into(),
                         pool_size: crate::attestation::coco::grpc::DEFAULT_POOL_SIZE,
                     },
@@ -434,6 +437,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASBuiltIn(
                     attestation_service::config::Config {
+                        allow_sample_attestation: false,
                         storage_backend: None,
                         work_dir: "/opt/confidential-containers/attestation-service".into(),
                         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig{
@@ -481,6 +485,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASGrpc(
                     crate::attestation::coco::grpc::GrpcConfig {
+                        allow_sample_attestation: false,
                         as_addr: "http://127.0.0.1:50004".into(),
                         pool_size: 100,
                     },
@@ -512,6 +517,7 @@ mod tests {
             attestation_service:
                 crate::attestation::config::AttestationServiceConfig::CoCoASBuiltIn(
                     attestation_service::config::Config {
+                        allow_sample_attestation: false,
                         storage_backend: None,
                         work_dir: "/opt/confidential-containers/attestation-service".into(),
                         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig::default()),

@@ -5,6 +5,7 @@ After=network.target
 Requires=kbs.service as.service as-restful.service rvps.service
 
 [Service]
+Environment=TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY=/etc/trustee/public.pub
 ExecStart=/usr/bin/trustee-gateway --config /etc/trustee/gateway.yml
 Restart=always
 RestartSec=5

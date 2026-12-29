@@ -27,6 +27,7 @@ const MEASUREMENT: &str = "11111111111111111111111111111111111111111111111111111
 
 fn config(work_dir: &Path, challenge_key_path: &Path) -> Config {
     Config {
+        allow_sample_attestation: true,
         work_dir: work_dir.join("work"),
         rvps_config: RvpsConfig::BuiltIn(RvpsCrateConfig {
             storage_backend: None,

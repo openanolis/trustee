@@ -80,6 +80,33 @@ func (s *stack) register(replica int, values any) {
 
 func (s *stack) exercise() {
 	t := s.t
+	t.Log("direct REST AS policy access requires the same administrator credential")
+	for _, test := range []struct {
+		method, path string
+	}{
+		{"GET", "/policy"}, {"GET", "/policy/default"},
+		{"POST", "/policy"}, {"DELETE", "/policy/default"},
+	} {
+		req, err := http.NewRequest(test.method, "http://"+s.asPorts[0]+test.path, nil)
+		require.NoError(t, err)
+		client := &http.Client{Timeout: 10 * time.Second}
+		for _, token := range []string{"", "invalid", s.admin} {
+			expected := http.StatusUnauthorized
+			if token == s.admin {
+				if test.method != "GET" {
+					continue
+				}
+				expected = http.StatusOK
+			}
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			resp.Body.Close()
+			require.Equal(t, expected, resp.StatusCode, "%s %s", test.method, test.path)
+		}
+	}
 	t.Log("health, CORS, credentials, AA heartbeat and cross-replica listing")
 	data, _ := s.request(0, "GET", "/api/health", nil, nil, 200)
 	require.Equal(t, "ok", object(t, data)["status"])
@@ -89,11 +116,11 @@ func (s *stack) exercise() {
 	}
 	_, headers := s.request(0, "OPTIONS", "/api/kbs/v0/resource/rotate", nil, map[string]string{"Origin": "http://localhost", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "Authorization,Content-Type"}, 204)
 	require.NotEmpty(t, headers.Get("Access-Control-Allow-Origin"))
-	data, _ = s.request(0, "GET", "/api/credential", nil, nil, 200)
+	data, _ = s.request(0, "GET", "/api/credential", nil, s.adminHeaders(), 200)
 	require.True(t, bytes.Equal(data, []byte("synthetic-e2e-credential")))
 	credential := filepath.Join(s.dir, "credential")
 	require.NoError(t, os.Rename(credential, credential+".saved"))
-	s.request(1, "GET", "/api/credential", nil, nil, 404)
+	s.request(1, "GET", "/api/credential", nil, s.adminHeaders(), 404)
 	require.NoError(t, os.Rename(credential+".saved", credential))
 	s.request(0, "POST", "/api/aa-instance/heartbeat", nil, nil, 400)
 	s.request(0, "POST", "/api/aa-instance/heartbeat", nil, map[string]string{"AAInstanceInfo": "{"}, 400)
@@ -101,7 +128,7 @@ func (s *stack) exercise() {
 	instance := map[string]string{"AAInstanceInfo": `{"instance_id":"e2e-instance","instance_name":"api-e2e","ip":"127.0.0.2"}`}
 	s.request(0, "POST", "/api/aa-instance/heartbeat", nil, instance, 200)
 	s.request(1, "POST", "/api/aa-instance/heartbeat", nil, instance, 200)
-	data, _ = s.request(1, "GET", "/api/aa-instance/list", nil, nil, 200)
+	data, _ = s.request(1, "GET", "/api/aa-instance/list", nil, s.adminHeaders(), 200)
 	require.Equal(t, float64(1), object(t, data)["count"])
 	require.Equal(t, "e2e-instance", object(t, data)["active_aa_instances"].([]any)[0].(map[string]any)["instance_id"])
 
@@ -115,6 +142,10 @@ func (s *stack) exercise() {
 		{"GET", "/api/kbs/v0/attestation-policies", nil},
 		{"DELETE", "/api/kbs/v0/attestation-policy/default", nil},
 		{"GET", "/api/kbs/v0/resources", nil},
+		{"GET", "/api/audit/attestation", nil}, {"GET", "/api/audit/resources", nil},
+		{"GET", "/api/credential", nil}, {"GET", "/api/aa-instance/list", nil},
+		{"GET", "/api/as/policies", nil}, {"GET", "/api/attestation-service/policy/default", nil},
+		{"POST", "/api/as/policy", nil}, {"DELETE", "/api/attestation-service/policy/default", nil},
 		{"POST", "/api/kbs/v0/resource-policy", b64([]byte(allowPolicy))},
 		{"GET", "/api/kbs/v0/resource-policy", nil},
 		{"POST", resourcePath, "unauthorized"}, {"DELETE", resourcePath, nil},
@@ -132,18 +163,18 @@ func (s *stack) exercise() {
 	for i, prefix := range []string{"/api/as", "/api/attestation-service"} {
 		id := fmt.Sprintf("e2e_policy_%d", i)
 		payload := map[string]any{"policy_id": id, "policy": b64([]byte(allowPolicy))}
-		s.request(0, "POST", prefix+"/policy", payload, nil, 200)
-		data, _ = s.request(1, "GET", prefix+"/policy/"+id, nil, nil, 200)
+		s.request(0, "POST", prefix+"/policy", payload, s.adminHeaders(), 200)
+		data, _ = s.request(1, "GET", prefix+"/policy/"+id, nil, s.adminHeaders(), 200)
 		require.Equal(t, b64([]byte(allowPolicy)), string(data))
-		data, _ = s.request(1, "GET", prefix+"/policies", nil, nil, 200)
+		data, _ = s.request(1, "GET", prefix+"/policies", nil, s.adminHeaders(), 200)
 		require.Contains(t, string(data), id)
 		data, _ = s.request(1, "GET", "/api/kbs/v0/attestation-policy/"+id, nil, s.adminHeaders(), 200)
 		require.Equal(t, b64([]byte(allowPolicy)), string(data))
 		s.request(1, "POST", "/api/kbs/v0/attestation-policy", map[string]any{"policy_id": id, "policy": b64([]byte(denyPolicy))}, s.adminHeaders(), 200)
-		data, _ = s.request(0, "GET", prefix+"/policy/"+id, nil, nil, 200)
+		data, _ = s.request(0, "GET", prefix+"/policy/"+id, nil, s.adminHeaders(), 200)
 		require.Equal(t, b64([]byte(denyPolicy)), string(data))
-		s.request(1, "DELETE", prefix+"/policy/"+id, nil, nil, 200)
-		data, _ = s.request(0, "GET", prefix+"/policies", nil, nil, 200)
+		s.request(1, "DELETE", prefix+"/policy/"+id, nil, s.adminHeaders(), 200)
+		data, _ = s.request(0, "GET", prefix+"/policies", nil, s.adminHeaders(), 200)
 		require.NotContains(t, string(data), id)
 	}
 	s.request(0, "POST", "/api/kbs/v0/attestation-policy", map[string]any{"policy_id": "delete_via_kbs", "policy": b64([]byte(allowPolicy))}, s.adminHeaders(), 200)
@@ -219,12 +250,12 @@ func (s *stack) exercise() {
 	require.Equal(t, b64([]byte(allowPolicy)), string(data))
 	data, _ = s.request(1, "GET", "/api/rvps/query", nil, s.adminHeaders(), 200)
 	require.Contains(t, object(t, data), "persistent.value")
-	data, _ = s.request(1, "GET", "/api/aa-instance/list", nil, nil, 200)
+	data, _ = s.request(1, "GET", "/api/aa-instance/list", nil, s.adminHeaders(), 200)
 	require.Equal(t, float64(1), object(t, data)["count"])
 	s.auditChecks(instance["AAInstanceInfo"])
 	s.request(1, "DELETE", resourcePath, nil, s.adminHeaders(), 200)
 	eventually(t, "DELETE request audited", func() bool {
-		data, _ := s.request(0, "GET", "/api/audit/resources?repository=e2e&tag=item.v1&method=DELETE&successful=true", nil, nil, 200)
+		data, _ := s.request(0, "GET", "/api/audit/resources?repository=e2e&tag=item.v1&method=DELETE&successful=true", nil, s.adminHeaders(), 200)
 		return object(t, data)["total"].(float64) >= 1
 	})
 	data, _ = s.request(0, "GET", "/api/kbs/v0/resources", nil, s.adminHeaders(), 200)
@@ -232,6 +263,36 @@ func (s *stack) exercise() {
 	// Backend currently reports a missing stored resource as PluginInternalError.
 	s.request(0, "GET", resourcePath, nil, map[string]string{"Authorization": "Bearer " + token}, 500)
 	s.testOIDC()
+	if s.mode == "local-fs" {
+		s.testProductionDefaults(token)
+	}
+}
+
+// Reuse a valid, trusted test token to exercise an upgrade from the test
+// settings to the production defaults. The resource policy still allows reads.
+func (s *stack) testProductionDefaults(oldToken string) {
+	t := s.t
+	for _, name := range []string{"as-0.json", "kbs-0.json"} {
+		path := filepath.Join(s.dir, name)
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		config := object(t, data)
+		if name == "kbs-0.json" {
+			delete(config["attestation_service"].(map[string]any), "allow_sample_attestation")
+		} else {
+			delete(config, "allow_sample_attestation")
+		}
+		writeJSON(t, path, config)
+	}
+	s.restartReplica(0)
+	for _, tee := range []string{"sample", "sampledevice"} {
+		s.request(0, "POST", "/api/kbs/v0/auth", map[string]any{"version": "0.4.0", "tee": tee, "extra-params": ""}, nil, 403)
+	}
+	for _, prefix := range []string{"/api/as", "/api/attestation-service"} {
+		data, _ := s.request(0, "POST", prefix+"/attestation", asEvidence(t, map[string]any{"nonce": "test"}, "default"), nil, 400)
+		require.Contains(t, string(data), "AS.REQUEST.UNSUPPORTED_TEE")
+	}
+	s.request(0, "GET", resourcePath, nil, map[string]string{"Authorization": "Bearer " + oldToken}, 403)
 }
 
 func (s *stack) attest(key *rsa.PrivateKey) (string, string) {
@@ -397,7 +458,10 @@ func (s *stack) testRotation(key *rsa.PrivateKey, headers map[string]string, pla
 func (s *stack) auditChecks(_ string) {
 	t := s.t
 	eventually(t, "attestation audit from real KBS and RESTful AS", func() bool {
-		data, _ := s.request(1, "GET", "/api/audit/attestation?instance_id=e2e-instance&successful=true&limit=100", nil, nil, 200)
+		data, _ := s.request(1, "GET", "/api/audit/attestation?instance_id=e2e-instance&successful=true&limit=100", nil, s.adminHeaders(), 200)
+		for _, field := range []string{"claims", "session_id", "request_body"} {
+			require.NotContains(t, string(data), `"`+field+`":`)
+		}
 		var response struct {
 			Data []struct {
 				Source string `json:"source_service"`
@@ -414,7 +478,7 @@ func (s *stack) auditChecks(_ string) {
 		return sources["kbs"] && sources["attestation-service"]
 	})
 	eventually(t, "resource audit query filters and pagination", func() bool {
-		data, _ := s.request(1, "GET", "/api/audit/resources?repository=e2e&type=secret&tag=item.v1&method=GET&successful=true&limit=1&offset=0", nil, nil, 200)
+		data, _ := s.request(1, "GET", "/api/audit/resources?repository=e2e&type=secret&tag=item.v1&method=GET&successful=true&limit=1&offset=0", nil, s.adminHeaders(), 200)
 		response := object(t, data)
 		return response["total"].(float64) >= 1 && len(response["data"].([]any)) == 1
 	})
@@ -441,7 +505,7 @@ func (s *stack) testOIDC() {
 		require.Equal(t, b64(s.signer.N.Bytes()), keys[0].(map[string]any)["n"])
 		data, _ = s.request(0, "GET", prefix+"/.well-known/openid-configuration", nil, nil, 200)
 		require.Equal(t, "https://e2e.invalid", object(t, data)["issuer"])
-		s.request(0, "POST", prefix+"/policy", map[string]any{"policy_id": "oidc_e2e", "policy": b64([]byte(allowPolicy))}, nil, 200)
+		s.request(0, "POST", prefix+"/policy", map[string]any{"policy_id": "oidc_e2e", "policy": b64([]byte(allowPolicy))}, s.adminHeaders(), 200)
 		data, _ = s.request(1, "POST", prefix+"/attestation", asEvidence(t, map[string]any{"nonce": "oidc-e2e"}, "oidc_e2e"), nil, 200)
 		claims := verifyToken(t, string(data), &s.signer.PublicKey)
 		require.Equal(t, "trustee-e2e", claims["aud"])

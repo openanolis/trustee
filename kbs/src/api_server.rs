@@ -29,6 +29,54 @@ macro_rules! kbs_path {
     };
 }
 
+// Reject previously issued sample tokens too, including tokens restored from
+// a shared session store. Check the verifier's evidence namespace, never
+// user-supplied runtime data.
+fn contains_sample_evidence(claims: &serde_json::Value) -> bool {
+    // OIDC omits tcb-status and identifies the primary TEE directly.
+    if matches!(
+        claims.get("tee").and_then(|v| v.as_str()),
+        Some("sample" | "sampledevice")
+    ) {
+        return true;
+    }
+    if let Some(submods) = claims.get("submods").and_then(|v| v.as_object()) {
+        for submod in submods.values() {
+            if let Some(evidence) = submod.get("ear.veraison.annotated-evidence") {
+                if evidence.get("sample").is_some() || evidence.get("sampledevice").is_some() {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Some(tcb) = claims.get("tcb-status").and_then(|v| v.as_object()) {
+        return tcb
+            .keys()
+            .any(|key| key.starts_with("sample.") || key.starts_with("sampledevice."));
+    }
+    false
+}
+
+#[test]
+fn sample_evidence_in_signed_claims() {
+    use serde_json::json;
+    assert!(contains_sample_evidence(&json!({"tee": "sample"})));
+    assert!(contains_sample_evidence(&json!({
+        "submods": {"cpu0": {"ear.veraison.annotated-evidence": {"sample": {}}}}
+    })));
+    assert!(contains_sample_evidence(&json!({
+        "submods": {"gpu1": {"ear.veraison.annotated-evidence": {"sampledevice": {}}}}
+    })));
+    assert!(contains_sample_evidence(
+        &json!({"tcb-status": {"sample.svn": 1}})
+    ));
+    assert!(!contains_sample_evidence(&json!({
+        "submods": {"cpu0": {"ear.veraison.annotated-evidence": {
+            "tdx": {}, "runtime_data_claims": {"sample": true}
+        }}}
+    })));
+}
+
 /// The KBS API server
 #[derive(Clone)]
 pub struct ApiServer {
@@ -57,6 +105,11 @@ impl ApiServer {
             .await
         {
             return Ok(token);
+        }
+
+        // Unpinned keys are only safe with tokens from a server-side session.
+        if self.config.attestation_token.insecure_key {
+            anyhow::bail!("external attestation tokens require a trusted signing key");
         }
 
         if let Some(attestation_header) = request.headers().get("Attestation") {
@@ -407,6 +460,14 @@ pub(crate) async fn api(
                     .map_err(|_| Error::TokenNotFound)?;
 
                 let claims = core.token_verifier.verify(token).await?;
+
+                #[cfg(feature = "as")]
+                let allow_sample = core.attestation_service.allows_sample_attestation();
+                #[cfg(not(feature = "as"))]
+                let allow_sample = false;
+                if !allow_sample && contains_sample_evidence(&claims) {
+                    return Err(Error::PolicyDeny);
+                }
 
                 let claim_str = serde_json::to_string(&claims)?;
 

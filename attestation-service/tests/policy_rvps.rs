@@ -71,6 +71,7 @@ fn in_memory_rvps_config() -> RvpsCrateConfig {
 fn as_config(work_dir: &Path, rvps_config: RvpsConfig) -> Config {
     Config {
         storage_backend: None,
+        allow_sample_attestation: true,
         work_dir: work_dir.join("work"),
         rvps_config,
         attestation_token_broker: AttestationTokenConfig::Simple(simple::Configuration {

@@ -6,9 +6,10 @@
 
 ## 认证和状态归属
 
-- KBS 管理操作使用 `Authorization: Bearer <admin-jwt>`。管理员 JWT 使用 Ed25519/EdDSA 签名，KBS 通过 `admin.auth_public_key` 校验。`admin.insecure_api=true` 仅用于隔离测试，不应在生产启用。
-- 资源读取使用 **证明结果 JWT**（同样使用 Bearer 头，但不是管理员 JWT），或 RCAR 证明完成后的 `kbs-session-id` Cookie。管理员 JWT 不能代替证明结果。
-- AS 的两组别名完全等价。当前 RESTful AS（包括策略管理）、审计、健康、AA 实例和 Credential 接口未实现 Gateway 自身的用户鉴权。必须通过部署侧的 API 访问控制、网络隔离和 TLS 保护；尤其不能将策略管理及 Credential 接口直接暴露到不可信网络。
+- 管理请求使用 `Authorization: Bearer <admin-jwt>`。Gateway 使用 `TRUSTEE_GATEWAY_ADMIN_PUBLIC_KEY` 指向的 Ed25519 PEM 公钥校验 EdDSA 签名和过期时间（必须包含 `exp`）。公钥需与 KBS 的 `admin.auth_public_key` 一致。缺少公钥、有效凭证或签名校验失败时返回 `401`。
+- 两组 AS 策略接口、KBS 管理接口、RVPS、审计、活跃 AA 列表及 Credential 下载均需要管理员 JWT。健康检查、AA 心跳、证明挑战、证明提交、证书和 OIDC 发现端点不要求管理员登录。外部访问应使用 TLS，并限制对后端服务的直接访问。
+- 资源读取使用 RCAR 证明完成后的 `kbs-session-id` Cookie。使用独立证明 JWT 时，需设置 `attestation_token.insecure_key=false` 并配置可信 AS 证书或 JWK 集合。管理员 JWT 不能代替证明结果。
+- KBS 与 AS 默认拒绝 `sample` 和 `sampledevice` 证据。仅在隔离测试中才可将 AS 配置和 KBS 的 `[attestation_service]` 下的 `allow_sample_attestation` 同时设为 `true`。
 - 策略、参考值和资源的权威状态位于 KBS/AS/RVPS 对应存储中；Gateway **不再保存这些状态的副本**。Gateway 数据库只保存审计和 AA 心跳。
 - 多副本部署的共享状态和稳定签名身份见 [共享存储配置说明](../docs/shared-storage.md)。本文的管理请求不会绕过后端的存储能力限制。
 
@@ -238,9 +239,9 @@ sample payload 可为 `{"sample.svn":["1"],"my.config":{"enabled":true}}`。字�
 | 活跃 AA 列表 | `GET /api/aa-instance/list` | `active_aa_instances/count/timestamp` |
 | Credential 文件 | `GET /api/credential` | 配置文件的原始字节，`application/octet-stream` |
 
-审计记录是异步写入，查询端应允许短暂延迟。证明审计覆盖 KBS 和两组 AS 别名，`source_service` 为 `kbs` 或 `attestation-service`；不保存原始 evidence 请求体。资源审计包含 GET、POST、DELETE。
+审计记录是异步写入，查询端应允许短暂延迟。证明审计覆盖 KBS 和两组 AS 别名，`source_service` 为 `kbs` 或 `attestation-service`；资源审计包含 GET、POST、DELETE。新记录不保存会话 ID、原始请求体或证明 claims，历史记录也不再返回这些字段。升级不会删除原有数据库和备份中的敏感数据。
 
-共同过滤参数：`session_id/instance_id/successful/start_time/end_time/limit/offset`。时间使用 RFC3339；证明审计还支持 `source_service`，资源审计还支持 `repository/type/tag/method`。`total` 是过滤后的总数，不是当前页大小。
+共同过滤参数包括 `instance_id/successful/start_time/end_time/limit/offset`。`session_id` 仅能筛选历史记录。时间使用 RFC3339；证明审计还支持 `source_service`，资源审计还支持 `repository/type/tag/method`。`total` 是过滤后的总数，不是当前页大小。
 
 `AAInstanceInfo` 最小示例为 `{"instance_id":"my-instance"}`，也支持 `eas_instance_id` 兼容映射、image_id/instance_name/ip 等字段。重复心跳更新原实例，不应创建重复行。活跃窗口由 `heartbeat_timeout_minutes` 决定。
 

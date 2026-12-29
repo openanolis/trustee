@@ -6,6 +6,9 @@ regionId:
 
 domainName:
 
+# Optional prefix of reviewed, per-service Rego Secrets from a 1.7.4 upgrade.
+policySnapshot: ""
+
 # Shared authoritative storage for multi-replica Trustee deployments. Use
 # component images that include shared-storage support. The referenced Secret
 # must be created outside this chart so credentials never become Helm values.
@@ -27,6 +30,8 @@ sharedStorage:
 kbs:
   replicaCount: 1
   userKeysSecretName: kbs-auth-publickey
+  # For an external AS or shared storage, supply a Secret containing ca.crt.
+  trustedAsSecretName: ""
   tpmPca:
     # Required in shared mode so all replicas use the same TPM CA identity.
     existingSecret: ""

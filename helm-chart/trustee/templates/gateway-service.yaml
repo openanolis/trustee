@@ -10,7 +10,6 @@ metadata:
     service.beta.kubernetes.io/alicloud-loadbalancer-address-type: {{ .Values.gateway.service.loadBalancerType }}
     service.beta.kubernetes.io/alibaba-cloud-loadbalancer-id: {{ .Values.gateway.service.loadBalancerId | default "" }}
     service.beta.kubernetes.io/alibaba-cloud-loadbalancer-force-override-listeners: 'true'
-    service.beta.kubernetes.io/alicloud-loadbalancer-backend-label: app=gateway,{{ include "coco-kbs.selectorLabels" . | replace "\n" "," | replace " " "" }}
     service.beta.kubernetes.io/alibaba-cloud-loadbalancer-additional-resource-tags: k8s-namespace={{ .Release.Namespace }},region={{ .Values.regionId | default "cn-hangzhou" }}
 spec:
   type: {{ .Values.gateway.service.type }}

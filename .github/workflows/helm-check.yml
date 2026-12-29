@@ -32,7 +32,37 @@ jobs:
         run: helm lint helm-chart/trustee
 
       - name: Render legacy defaults
-        run: helm template trustee helm-chart/trustee > /dev/null
+        shell: bash
+        run: |
+          set -euo pipefail
+          rendered="${RUNNER_TEMP}/trustee-default.yaml"
+          helm template trustee helm-chart/trustee > "$rendered"
+          grep -q 'name: kbs-slb-intranet' "$rendered"
+          grep -q 'name: asrestful-slb-intranet' "$rendered"
+          grep -q 'TRUSTEE_AS_ADMIN_PUBLIC_KEY' "$rendered"
+          grep -q 'insecure_key = false' "$rendered"
+          grep -q '/run/trustee-as/ca.crt' "$rendered"
+          grep -q -- '--as-signer-secret' "$rendered"
+          if grep -q 'loadbalancer-backend-label' "$rendered"; then
+            echo "Pod labels cannot be used as load balancer node filters" >&2
+            exit 1
+          fi
+
+      - name: Render custom policies and external signer trust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rendered="${RUNNER_TEMP}/trustee-custom.yaml"
+          helm template trustee helm-chart/trustee --set policySnapshot=reviewed \
+            --set as_ip=as.example.test --set kbs.trustedAsSecretName=external-ca > "$rendered"
+          for component in as asrestful kbs; do
+            grep -q "reviewed-$component\"" "$rendered"
+          done
+          grep -q 'secretName: "external-ca"' "$rendered"
+          if grep -q -- '--as-signer-secret' "$rendered"; then
+            echo "External AS must not bootstrap an unrelated signer" >&2
+            exit 1
+          fi
 
       - name: Render multi-replica shared storage
         shell: bash
