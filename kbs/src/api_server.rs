@@ -50,6 +50,10 @@ struct RvpsRegisterRequest {
 
 impl ApiServer {
     async fn get_attestation_token(&self, request: &HttpRequest) -> anyhow::Result<String> {
+        anyhow::ensure!(
+            self.config.workload.is_none(),
+            "workload sessions cannot export tokens"
+        );
         #[cfg(feature = "as")]
         if let Ok(token) = self
             .attestation_service
@@ -82,6 +86,9 @@ impl ApiServer {
     }
 
     pub async fn new(config: KbsConfig) -> Result<Self> {
+        config
+            .validate_workload()
+            .map_err(|source| Error::PluginManagerInitialization { source })?;
         let (storage_provider, policy_storage, session_storage): (
             Option<Arc<dyn StorageProvider>>,
             Option<Storage>,
@@ -96,7 +103,7 @@ impl ApiServer {
                 .await
                 .map_err(|e| Error::PluginManagerInitialization { source: e.into() })?;
             let session_storage = provider
-                .get_or_register_with_type("kbs_protocol_session", session_storage_type)
+                .get_or_register_with_type(config.session_namespace(), session_storage_type)
                 .await
                 .map_err(|e| Error::PluginManagerInitialization { source: e.into() })?;
             let provider: Arc<dyn StorageProvider> = provider;
@@ -139,7 +146,8 @@ impl ApiServer {
             session_storage,
             storage_provider,
         )
-        .await?;
+        .await?
+        .with_workload(config.workload.as_ref(), &token_verifier)?;
 
         #[cfg(not(feature = "as"))]
         let _ = session_storage;
@@ -214,6 +222,13 @@ impl ApiServer {
     }
 }
 
+fn encrypted_response(public_key: kbs_types::TeePubKey, response: Vec<u8>) -> Result<HttpResponse> {
+    let jwe = jwe(public_key, response).map_err(|source| Error::JweError { source })?;
+    Ok(HttpResponse::Ok()
+        .content_type("application/json")
+        .body(serde_json::to_string(&jwe)?))
+}
+
 /// APIs
 pub(crate) async fn api(
     request: HttpRequest,
@@ -236,6 +251,16 @@ pub(crate) async fn api(
             })?;
 
     let endpoint = format!("{base_path}{additional_path}");
+
+    // This guard is limited to RCAR. Management endpoints still require
+    // their administrator credential, including when reached via Gateway.
+    if core.config.workload.is_some()
+        && matches!(base_path, "auth" | "attest")
+        && (request.headers().contains_key(header::AUTHORIZATION)
+            || request.headers().contains_key("Attestation"))
+    {
+        return Err(Error::PolicyDeny);
+    }
 
     match base_path {
         #[cfg(feature = "as")]
@@ -400,6 +425,22 @@ pub(crate) async fn api(
 
                 Ok(HttpResponse::Ok().content_type("text/xml").body(response))
             } else {
+                #[cfg(feature = "as")]
+                if core.config.workload.is_some() {
+                    if plugin_name != "resource" || request.method() != Method::GET {
+                        return Err(Error::PolicyDeny);
+                    }
+                    let recipient = core
+                        .attestation_service
+                        .authorize_workload(&request, &endpoint, &core.policy_engine)
+                        .await?;
+                    let response = plugin
+                        .handle(&body, query, additional_path, request.method())
+                        .await
+                        .map_err(|source| Error::PluginInternalError { source })?;
+                    return encrypted_response(recipient, response);
+                }
+
                 // Plugin calls need to be authorized by the Token and policy
                 let token = core
                     .get_attestation_token(&request)
@@ -407,6 +448,12 @@ pub(crate) async fn api(
                     .map_err(|_| Error::TokenNotFound)?;
 
                 let claims = core.token_verifier.verify(token).await?;
+                if claims["submods"]["cpu0"]["ear.veraison.annotated-evidence"]
+                    ["runtime_data_claims"]["workload"]["profile"]
+                    == crate::config::WORKLOAD_PROFILE
+                {
+                    return Err(Error::PolicyDeny);
+                }
 
                 let claim_str = serde_json::to_string(&claims)?;
 
@@ -425,12 +472,7 @@ pub(crate) async fn api(
                     .map_err(|e| Error::PluginInternalError { source: e })?
                 {
                     let public_key = core.token_verifier.extract_tee_public_key(claims)?;
-                    let jwe =
-                        jwe(public_key, response).map_err(|e| Error::JweError { source: e })?;
-                    let res = serde_json::to_string(&jwe)?;
-                    return Ok(HttpResponse::Ok()
-                        .content_type("application/json")
-                        .body(res));
+                    return encrypted_response(public_key, response);
                 }
 
                 Ok(HttpResponse::Ok().content_type("text/xml").body(response))

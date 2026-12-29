@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 const DEFAULT_INSECURE_HTTP: bool = false;
 const DEFAULT_SOCKET: &str = "127.0.0.1:8080";
 const DEFAULT_PAYLOAD_REQUEST_SIZE: u32 = 2;
+pub(crate) const WORKLOAD_PROFILE: &str = "tdx-workload-v1";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct HttpServerConfig {
@@ -50,9 +51,20 @@ impl Default for HttpServerConfig {
     }
 }
 
+/// Enabling this section dedicates the instance to broker-approved TDX workloads.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkloadConfig {
+    pub audience: String,
+    pub broker_public_key: PathBuf,
+}
+
 /// Contains all configurable KBS properties.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct KbsConfig {
+    #[serde(default)]
+    pub workload: Option<WorkloadConfig>,
+
     /// Unified storage backend for KBS authoritative state. When omitted,
     /// legacy file and process-memory behavior is preserved.
     #[serde(default)]
@@ -138,6 +150,69 @@ fn format_config_load_error(config_path: &Path, err: impl std::fmt::Display) -> 
 }
 
 impl KbsConfig {
+    pub(crate) fn session_namespace(&self) -> &'static str {
+        if self.workload.is_some() {
+            "kbs_workload_session_v1"
+        } else {
+            "kbs_protocol_session"
+        }
+    }
+
+    pub(crate) fn validate_workload(&self) -> anyhow::Result<()> {
+        if self.workload.is_none() {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            !self.http_server.insecure_http,
+            "workload mode requires HTTPS"
+        );
+        anyhow::ensure!(
+            !self.admin.insecure_api,
+            "workload mode requires authenticated management APIs"
+        );
+        // Do not allow a kid-based JWKS fallback alongside the EAR CA.
+        let token = &self.attestation_token;
+        anyhow::ensure!(
+            !token.insecure_key
+                && !token.trusted_certs_paths.is_empty()
+                && token.trusted_jwk_sets.is_empty(),
+            "workload mode requires certificate-only EAR verification"
+        );
+        anyhow::ensure!(
+            token.extra_teekey_paths.is_empty(),
+            "workload mode does not support alternate recipient key paths"
+        );
+
+        #[cfg(not(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier")))]
+        anyhow::bail!("workload mode requires the built-in AS");
+
+        #[cfg(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier"))]
+        {
+            use crate::attestation::config::AttestationServiceConfig;
+            use attestation_service::token::AttestationTokenConfig;
+
+            anyhow::ensure!(
+                self.attestation_service.timeout > 0,
+                "workload mode requires a positive session timeout"
+            );
+            let config = match &self.attestation_service.attestation_service {
+                AttestationServiceConfig::CoCoASBuiltIn(config) => config,
+                #[cfg(feature = "coco-as-grpc")]
+                AttestationServiceConfig::CoCoASGrpc(_) => {
+                    anyhow::bail!("workload mode requires the built-in AS")
+                }
+            };
+            let AttestationTokenConfig::Ear(ear) = &config.attestation_token_broker else {
+                anyhow::bail!("workload mode requires the EAR token broker");
+            };
+            anyhow::ensure!(
+                ear.signer.as_ref().is_some_and(|s| s.cert_path.is_some()),
+                "workload mode requires a configured EAR signer and certificate chain"
+            );
+            Ok(())
+        }
+    }
+
     fn apply_resource_plugin_env_overrides(&mut self) -> anyhow::Result<()> {
         if !RepositoryConfig::env_overrides_present() {
             return Ok(());
@@ -295,8 +370,99 @@ mod tests {
         }
     }
 
+    #[test]
+    #[cfg(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier"))]
+    #[serial]
+    fn workload_example_uses_builtin_ear() {
+        let _env = EnvGuard::clear();
+        let mut config =
+            KbsConfig::try_from(Path::new("test_data/configs/tdx-workload.toml")).unwrap();
+        config.validate_workload().unwrap();
+        assert_eq!(config.session_namespace(), "kbs_workload_session_v1");
+        config.attestation_service.timeout = 0;
+        assert!(config.validate_workload().is_err());
+        config.attestation_service.timeout = 1;
+
+        use crate::attestation::config::AttestationServiceConfig;
+        use attestation_service::token::AttestationTokenConfig;
+        let mut builtin = match config.attestation_service.attestation_service.clone() {
+            AttestationServiceConfig::CoCoASBuiltIn(config) => config,
+            #[cfg(feature = "coco-as-grpc")]
+            _ => panic!("expected built-in AS"),
+        };
+        let AttestationTokenConfig::Ear(mut missing_chain) =
+            builtin.attestation_token_broker.clone()
+        else {
+            panic!("expected an EAR broker");
+        };
+        missing_chain.signer.as_mut().unwrap().cert_path = None;
+        for broker in [
+            AttestationTokenConfig::Simple(Default::default()),
+            AttestationTokenConfig::Ear(Default::default()),
+            AttestationTokenConfig::Ear(missing_chain),
+        ] {
+            builtin.attestation_token_broker = broker;
+            config.attestation_service.attestation_service =
+                AttestationServiceConfig::CoCoASBuiltIn(builtin.clone());
+            assert!(config.validate_workload().is_err());
+        }
+        #[cfg(feature = "coco-as-grpc")]
+        {
+            config.attestation_service.attestation_service =
+                AttestationServiceConfig::CoCoASGrpc(Default::default());
+            assert!(config.validate_workload().is_err());
+        }
+    }
+
+    #[test]
+    #[cfg(any(feature = "coco-as-builtin", feature = "coco-as-builtin-no-verifier"))]
+    #[serial]
+    fn workload_mode_requires_an_as_and_a_fixed_trusted_recipient_path() {
+        let _env = EnvGuard::clear();
+        let mut config =
+            KbsConfig::try_from(Path::new("test_data/configs/tdx-workload.toml")).unwrap();
+        assert_eq!(config.workload.as_ref().unwrap().audience, "pay-test");
+        config.validate_workload().unwrap();
+        config.http_server.insecure_http = true;
+        assert!(config.validate_workload().is_err());
+        config.http_server.insecure_http = false;
+        config
+            .attestation_token
+            .trusted_jwk_sets
+            .push("file:///tmp/test.jwks".into());
+        assert!(config.validate_workload().is_err());
+        config.attestation_token.trusted_jwk_sets.clear();
+        config.attestation_token.trusted_certs_paths.clear();
+        assert!(config.validate_workload().is_err());
+        config
+            .attestation_token
+            .trusted_certs_paths
+            .push("ca.pem".into());
+        config.validate_workload().unwrap();
+        config.admin.insecure_api = true;
+        assert!(config.validate_workload().is_err());
+        config.admin.insecure_api = false;
+        config.attestation_token.insecure_key = true;
+        assert!(config.validate_workload().is_err());
+        config.attestation_token.insecure_key = false;
+        config
+            .attestation_token
+            .extra_teekey_paths
+            .push("/other-key".into());
+        assert!(config.validate_workload().is_err());
+        config.workload = None;
+        config.http_server.insecure_http = true;
+        config
+            .attestation_token
+            .trusted_jwk_sets
+            .push("file:///tmp/test.jwks".into());
+        assert_eq!(config.session_namespace(), "kbs_protocol_session");
+        assert!(config.validate_workload().is_ok());
+    }
+
     #[rstest]
     #[case("test_data/configs/coco-as-grpc-1.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {
@@ -340,6 +506,7 @@ mod tests {
         ))],
     })]
     #[case("test_data/configs/coco-as-builtin-1.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {
@@ -390,6 +557,7 @@ mod tests {
         plugins: Vec::new(),
     })]
     #[case("test_data/configs/coco-as-grpc-2.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {
@@ -421,6 +589,7 @@ mod tests {
         plugins: Vec::new(),
     })]
     #[case("test_data/configs/coco-as-builtin-2.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {
@@ -471,6 +640,7 @@ mod tests {
         plugins: Vec::new(),
     })]
     #[case("test_data/configs/coco-as-grpc-3.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {
@@ -499,6 +669,7 @@ mod tests {
         plugins: Vec::new(),
     })]
     #[case("test_data/configs/coco-as-builtin-3.toml",         KbsConfig {
+        workload: None,
         storage_backend: None,
         session_storage_type: None,
         attestation_token: AttestationTokenVerifierConfig {

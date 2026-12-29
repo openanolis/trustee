@@ -36,6 +36,8 @@ In background check mode, the KBS is the relying party and the AS is the verifie
 
 Usages and examples for background check mode can be found [here](./quickstart.md#background-check-mode).
 
+For applications sharing a TDX guest, see [Release one KBS resource to a TDX workload](./docs/tdx_workload.md). This opt-in profile requires a dedicated KBS and a trusted guest broker.
+
 ### Passport Mode
 
 Passport mode decouples the provisioning of resources from the validation of evidence.

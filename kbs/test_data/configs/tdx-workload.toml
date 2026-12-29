@@ -1,0 +1,47 @@
+# Single-replica example. Replace paths and install the approved policy before startup.
+[workload]
+audience = "pay-test"
+broker_public_key = "/etc/trustee/workload/broker-public.pem"
+
+[http_server]
+sockets = ["127.0.0.1:8443"]
+insecure_http = false
+certificate = "/etc/trustee/workload/server-chain.pem"
+private_key = "/etc/trustee/workload/server-key.pem"
+
+[admin]
+insecure_api = false
+auth_public_key = "/etc/trustee/workload/admin-public.pem"
+
+[attestation_token]
+insecure_key = false
+trusted_certs_paths = ["/etc/trustee/workload/ear-ca.pem"]
+
+[attestation_service]
+type = "coco_as_builtin"
+timeout = 1
+work_dir = "/var/lib/trustee/workload/as"
+
+[attestation_service.attestation_token_broker]
+type = "Ear"
+duration_min = 1
+policy_dir = "/var/lib/trustee/workload/as/policies"
+
+[attestation_service.attestation_token_broker.signer]
+key_path = "/etc/trustee/workload/ear-key.pem"
+cert_path = "/etc/trustee/workload/ear-chain.pem"
+
+[attestation_service.rvps_config]
+type = "BuiltIn"
+
+[attestation_service.rvps_config.storage]
+type = "LocalFs"
+file_path = "/var/lib/trustee/workload/rvps"
+
+[policy_engine]
+policy_path = "/var/lib/trustee/workload/tdx_workload.rego"
+
+[[plugins]]
+name = "resource"
+type = "LocalFs"
+dir_path = "/var/lib/trustee/workload/repository"
